@@ -1,37 +1,39 @@
-# Attendance Assistant — Phase 1
+# Attendance Assistant
 
-A native, local-first Android attendance utility. This is the project foundation (v0.1.0), not the finished attendance tracker.
+Attendance Assistant is a local Android app for college timetables and period-level attendance. Home shows confirmed attendance and the overall 75% target. Calendar manages dated classes, Subjects manages the catalog, and Settings contains timetable import, GPS verification, notifications, and backup controls.
 
-## Implemented
-- Kotlin, Jetpack Compose, Material 3, light/dark theme, and edge-to-edge layout.
-- Home, Calendar, Subjects and Settings navigation.
-- Calendar month navigation, today highlight, date details, and a Monday-first month-grid helper.
-- SavedStateHandle-backed calendar ViewModel and a pure Kotlin `domain` module.
-- Honest empty states: no sample attendance is presented as fact and no recommendations are calculated without data.
-- No permissions, network backend, analytics or cloud backup in this phase.
+## Build and test
 
-## Build
-Open the `AttendanceAssistant` directory in Android Studio, sync Gradle and choose an Android device. Use JDK 17 or 21, Android SDK 35 and the included Gradle 8.7 wrapper.
-
-Alternatively, from the project directory:
+Open the project in Android Studio or use JDK 17 or 21, Android SDK 35, and the included Gradle 8.7 wrapper. The app supports Android 8.0 (API 26) and later.
 
 ```sh
-./gradlew :domain:test :app:assembleDebug
+./gradlew :domain:test :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+./gradlew :app:assembleRelease
 ```
 
-The standard debug output is `app/build/outputs/apk/debug/app-debug.apk` after a successful Gradle build. This is not included because the Gradle build could not run in the restricted development environment.
+The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Release version 1.0.0 uses version code 2. Minification is disabled for this release.
 
-## Versions
-- AGP 8.6.1 / Gradle 8.7 / Kotlin and Compose compiler 2.0.21
-- Compose BOM 2024.12.01 / Navigation Compose 2.7.7 / Activity Compose 1.10.0 / Lifecycle 2.8.7
-- Minimum Android API 26; compile and target API 35. API 35 was chosen for compatibility with the available Android Gradle plugin and dependencies; the final app can be upgraded to API 36 after dependency verification.
+### Release signing
 
-## Verification performed
-- Compiled and ran all 4 domain JUnit tests with the locally cached Kotlin compiler and JUnit 4.13.2: **4 passed**.
-- Compiled all four Android Kotlin source files against Android SDK 35 and locally cached AndroidX libraries with Kotlin 2.0.21 and its Compose compiler plugin: **passed**.
-- AAPT2 compiled the app resources and linked them against SDK 35 using a temporary manifest with the namespace injected: **passed**. This is not a full dependency resource merge or APK build.
-- Attempted `:domain:test :app:assembleDebug` through Gradle 8.7, but the Gradle daemon and in-process build failed when opening a local socket. This is an environment restriction; no Gradle APK or device test is claimed.
+Gradle reads `.release-signing/signing.properties` when present. Set `ATTENDANCE_RELEASE_SIGNING_FILE` to use a properties file outside the workspace. The file supplies `storeFile`, `storeType` (defaults to `PKCS12`), `keyAlias`, `storePassword` and `keyPassword`. A relative keystore path is resolved from the properties file’s directory. Keep the keystore and properties file private and out of Git. Use owner-only access for both files.
 
-## Next phases
-Phase 2: Room, subject and timetable CRUD, semester calendar, holidays. Later phases: attendance calculation and records, screenshot OCR, GPS verification, leave recommendation engine, notification scheduling, full integration/device tests.
-# AttendanceAssistant
+```sh
+./gradlew --no-daemon --no-configuration-cache :app:assembleRelease
+```
+
+With signing configured, the output is `app/build/outputs/apk/release/app-release.apk`. A checkout without a signing file produces `app-release-unsigned.apk`. Back up the keystore securely, keep its credentials separately, and use the same release key for future direct APK updates.
+
+`:domain` owns the pure Kotlin schedule, attendance, forecast, leave and OCR parsing rules. `:app` supplies the Compose UI, Room v3 storage, Android integrations and file backup. Demo data has a separate database and workspace.
+
+## Backup and restore
+
+In your personal workspace, open **Settings → Backup and restore**. Create an encrypted backup with a password and select a destination in Android’s file picker. Store the file and password separately. The app cannot recover a forgotten password.
+
+To restore, pick the file and enter its password. Review the backup date and record counts, then approve **Replace personal data**. Export your current workspace first if you want to keep a copy. Restore validates the full file into a separate database, switches the personal workspace atomically, and refreshes the app. Android permission grants and notification channel settings follow the destination device. See the [backup format and restore behavior](docs/backup-format.md).
+
+## Permissions and limitations
+
+- **Location** is optional. A foreground fix can set or test the college location, and Android background location permission is needed for automatic checks. GPS checks campus proximity. Manual review and corrections remain available. See the [GPS device checks](docs/gps-device-verification.md).
+- **Notifications** require permission on Android 13 and later and can be blocked per channel. WorkManager targets the semester-local summary time and can run later due to Android power management. WorkManager adds boot, wake, network-state and foreground-service declarations. The Google transport dependency adds Internet access.
+- **Files and camera** use Android’s document picker and delegated camera capture. The app requests neither broad storage nor camera permission. Timetable recognition uses bundled on-device ML Kit. Extraction still needs review, especially for merged cells and unclear images.
+- **Planning** uses confirmed attendance and dated classes. Coverage and unresolved results affect confidence. Hypothetical choices remain in the planner session.

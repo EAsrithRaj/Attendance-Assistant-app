@@ -1,0 +1,139 @@
+package com.asrith.attendance.ui
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.asrith.attendance.gps.CampusCentre
+import com.asrith.attendance.gps.ForegroundLocation
+import com.asrith.attendance.gps.GpsFailureAlerts
+import com.asrith.attendance.gps.GpsSettingsStore
+
+@Composable
+internal fun GpsSettingsScreen(store: GpsSettingsStore, location: ForegroundLocation, alerts: GpsFailureAlerts) {
+    val context = LocalContext.current
+    val settings by store.state.collectAsStateWithLifecycle()
+    var readiness by remember { mutableStateOf(location.readiness()) }
+    var notifications by remember { mutableStateOf(alerts.permitted()) }
+    val refresh = { readiness = location.readiness(); notifications = alerts.permitted() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh() }
+    val precise = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
+    val background = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
+    val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
+    fun openSettings() = context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+    var requestingBackground by remember { mutableStateOf(false) }
+    var setup by rememberSaveable { mutableStateOf(false) }
+    var test by remember { mutableStateOf<String?>(null) }
+    val action = rememberSubmission()
+    Screen {
+        Text("GPS estimates whether your phone was near campus. Confirm or correct classroom attendance manually at any time.")
+        Text(settings.centre?.let { "College centre saved · ${settings.radiusMetres} m radius" } ?: "No college location saved")
+        OutlinedButton(onClick = { setup = true }) { Text("Configure college location") }
+        Text("Precise location: ${if (readiness.precise) "Granted" else "Needed"}")
+        Text("Background location: ${if (readiness.background) "Available" else "Needed for scheduled checks"}")
+        Text("Location services: ${if (readiness.services) "On" else "Off"}")
+        if (!readiness.provider) Text("Google Play services location is unavailable. You can use manual attendance.")
+        if (!readiness.precise) {
+            Button(onClick = { precise.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }) {
+                Text("Allow precise location")
+            }
+            TextButton(onClick = ::openSettings) { Text("Open app permissions") }
+        }
+        if (readiness.precise && !readiness.background && Build.VERSION.SDK_INT >= 29) {
+            TextButton(onClick = { requestingBackground = true }) { Text("Set up background access") }
+        }
+        if (!readiness.services) TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }) { Text("Open location settings") }
+        Text(if (notifications) "Failure alerts: On" else "Failure alerts: Off. Review GPS results in Home or Calendar.")
+        if (!notifications) {
+            if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                TextButton(onClick = { notify.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Allow failure alerts") }
+            }
+            TextButton(onClick = {
+                context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+            }) { Text("Open notification settings") }
+        }
+        ListItem(
+            headlineContent = { Text("Automatic verification") },
+            supportingContent = { Text("Request a fresh fix near the end of a period, including when the app is closed.") },
+            trailingContent = {
+                Switch(settings.enabled, enabled = !action.saving &&
+                    (settings.enabled || settings.centre != null && readiness.failure(true) == null), onCheckedChange = { enabled ->
+                    action.save("Could not change automatic verification.", {}) { store.setEnabled(enabled) }
+                })
+            },
+        )
+        ListItem(
+            headlineContent = { Text("Automatically mark Present") },
+            supportingContent = { Text("Without this option, a successful check waits for manual confirmation.") },
+            trailingContent = { Switch(settings.autoPresent, enabled = settings.enabled && !action.saving,
+                onCheckedChange = { value -> action.save("Could not change automatic marking.", {}) { store.setAutoPresent(value) } }) },
+        )
+        val centre = settings.centre
+        Button(enabled = centre != null && !action.saving, onClick = {
+            test = null
+            action.save("Could not run the test.", {}) {
+                val result = location.verify(requireNotNull(centre), settings.radiusMetres)
+                test = listOfNotNull(result.reason?.label ?: "Campus proximity verified",
+                    result.distanceMetres?.let { "Distance $it m" }, result.accuracyMetres?.let { "Accuracy ±$it m" }).joinToString(" · ")
+            }
+        }) { Text(if (action.saving) "Working…" else "Test verification") }
+        Text("A test only checks location. It leaves attendance unchanged.", style = MaterialTheme.typography.bodySmall)
+        test?.let { Text(it) }
+        action.error?.let { ErrorText(it) }
+    }
+    if (requestingBackground) AlertDialog(
+        onDismissRequest = { requestingBackground = false },
+        title = { Text("Allow scheduled campus checks?") },
+        text = { Text("Attendance Assistant uses one location fix during a scheduled class window, even when the app is closed. Choose Allow all the time in Android settings, or keep marking attendance manually.") },
+        confirmButton = { TextButton(onClick = {
+            requestingBackground = false
+            if (Build.VERSION.SDK_INT == 29) background.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) else openSettings()
+        }) { Text("Continue") } },
+        dismissButton = { TextButton(onClick = { requestingBackground = false }) { Text("Not now") } },
+    )
+    if (setup) CampusEditor(store, location, readiness.precise) { setup = false }
+}
+
+@Composable private fun CampusEditor(store: GpsSettingsStore, location: ForegroundLocation, precise: Boolean, close: () -> Unit) {
+    val current = store.state.value
+    var lat by rememberSaveable { mutableStateOf(current.centre?.latitude?.toString().orEmpty()) }
+    var lon by rememberSaveable { mutableStateOf(current.centre?.longitude?.toString().orEmpty()) }
+    var radius by rememberSaveable { mutableStateOf(current.radiusMetres.toString()) }
+    var accuracy by remember { mutableStateOf<Int?>(null) }
+    val submission = rememberSubmission()
+    EditorDialog("College location", submission, close, onSave = {
+        submission.save("Could not save the college location.", close) {
+            val latitude = requireNotNull(lat.trim().toDoubleOrNull()) { "Enter a latitude in decimal degrees." }
+            val longitude = requireNotNull(lon.trim().toDoubleOrNull()) { "Enter a longitude in decimal degrees." }
+            store.saveCampus(CampusCentre.rounded(latitude, longitude), requireNotNull(radius.trim().toIntOrNull()) { "Enter a radius in metres." })
+        }
+    }) {
+        OutlinedButton(enabled = precise && !submission.saving, onClick = {
+            submission.save("Could not obtain current location.", {}) {
+                val captured = location.captureCollege()
+                lat = captured.centre.latitude.toString()
+                lon = captured.centre.longitude.toString()
+                accuracy = captured.accuracyMetres
+            }
+        }) { Text("Use current location") }
+        accuracy?.let { Text("Captured centre · accuracy ±$it m") }
+        FormField("Latitude", lat, { lat = it; accuracy = null }, !submission.saving)
+        FormField("Longitude", lon, { lon = it; accuracy = null }, !submission.saving)
+        FormField("Radius (metres)", radius, { radius = it }, !submission.saving)
+        Text("Save this centre only when it represents your college. Enter coordinates manually if you’re away from campus.")
+    }
+}
