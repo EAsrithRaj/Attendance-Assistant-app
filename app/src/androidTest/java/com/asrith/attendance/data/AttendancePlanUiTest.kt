@@ -17,12 +17,15 @@ import com.asrith.attendance.data.repository.TimetableCoverageStore
 import com.asrith.attendance.domain.model.AttendanceStatus
 import com.asrith.attendance.domain.model.VerificationMethod
 import com.asrith.attendance.domain.repository.AttendanceDecision
+import com.asrith.attendance.domain.repository.AttendanceForecastRepository
+import com.asrith.attendance.domain.repository.AttendanceForecastSnapshot
 import com.asrith.attendance.ui.AttendanceApp
 import com.asrith.attendance.ui.AttendanceTheme
 import com.asrith.attendance.ui.AttendanceViewModel
 import com.asrith.attendance.ui.ManagementViewModel
 import java.time.LocalTime
 import java.util.UUID
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -33,6 +36,45 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AttendancePlanUiTest : PersistenceFixture() {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun homeShowsAndUpdatesConfirmedAttendanceWhenForecastFails() {
+        val missed = recurringSession().copy(periodId = null)
+        runBlocking {
+            seedSchedule()
+            val completed = listOf(
+                missed to AttendanceStatus.ABSENT,
+                missed.copy(id = UUID.randomUUID(), startTime = LocalTime.of(10, 0), endTime = LocalTime.of(11, 0)) to AttendanceStatus.PRESENT,
+                missed.copy(id = UUID.randomUUID(), startTime = LocalTime.of(11, 0), endTime = LocalTime.of(12, 0)) to AttendanceStatus.UNVERIFIED,
+            )
+            val inProgress = missed.copy(id = UUID.randomUUID(), date = date.plusDays(1),
+                startTime = LocalTime.of(15, 0), endTime = LocalTime.of(16, 0))
+            for ((session, status) in completed + (inProgress to AttendanceStatus.PRESENT)) {
+                sessions.createSession(UUID.randomUUID(), session)
+                sessions.recordAttendance(UUID.randomUUID(), session.id, AttendanceDecision(status, VerificationMethod.MANUAL))
+            }
+        }
+        val unavailableForecast = object : AttendanceForecastRepository {
+            override fun observe(semesterId: UUID) = flow<AttendanceForecastSnapshot?> {
+                error("Forecast unavailable")
+            }
+            override suspend fun read(semesterId: UUID): AttendanceForecastSnapshot? = error("Forecast unavailable")
+        }
+        val engine = AttendanceIntelligence(unavailableForecast, TimetableCoverageStore(), clock(now))
+        val model = ManagementViewModel(subjects, calendars, timetable, sessions, sessions,
+            RoomAttendanceSummaryRepository(db.sessions()), clock(now), engine)
+        compose.setContent { AttendanceTheme { AttendanceApp(AttendanceViewModel(SavedStateHandle()), model) } }
+
+        awaitText("50%")
+        awaitText("1 of 2 confirmed periods attended")
+        awaitText("1 unverified")
+        awaitText("Could not load the attendance forecast.")
+        runBlocking {
+            sessions.correctAttendance(UUID.randomUUID(), missed.id, 1,
+                AttendanceDecision(AttendanceStatus.PRESENT, VerificationMethod.MANUAL), "Corrected")
+        }
+        awaitText("100%")
+        awaitText("2 of 2 confirmed periods attended")
+    }
 
     @Test fun homeAndPlannerUpdateSubsetRecommendationsWithoutRecordingAttendance() {
         val tomorrow = date.plusDays(2)
@@ -55,12 +97,16 @@ class AttendancePlanUiTest : PersistenceFixture() {
             RoomAttendanceSummaryRepository(db.sessions()), clock(now), engine)
         compose.setContent { AttendanceTheme { AttendanceApp(AttendanceViewModel(SavedStateHandle()), model) } }
 
-        awaitText("Tomorrow’s recommendation")
-        awaitText("Conditional subset", substring = true)
-        compose.onNodeWithText("Safe subset", substring = true).assertDoesNotExist()
-        click("Plan attendance")
-        click("Confirm coverage")
+        awaitText("Review your timetable to get a recommendation.")
+        compose.onNodeWithText("You can skip", substring = true).assertDoesNotExist()
+        click("Review timetable")
+        awaitText("Confirm timetable coverage")
         compose.onNode(hasText("Confirm coverage") and hasAnyAncestor(isDialog())).performClick()
+        awaitText("You can skip 1 period tomorrow.")
+        awaitText("10:00–11:00. Attend the rest.")
+        compose.onNodeWithText("Review timetable").assertDoesNotExist()
+        compose.onNodeWithText("Timetable confirmed through", substring = true).assertDoesNotExist()
+        click("Plan attendance")
         awaitText("Timetable confirmed through", substring = true)
 
         compose.onAllNodesWithText("Miss")[1].performScrollTo().performClick()
@@ -86,12 +132,12 @@ class AttendancePlanUiTest : PersistenceFixture() {
         assertNull(runBlocking { sessions.attendance(late.id) })
 
         compose.onNodeWithText("Home").performClick()
-        awaitText("Safe subset", substring = true)
+        awaitText("You can skip 1 period tomorrow.")
         val newPeriod = late.copy(id = UUID.randomUUID(), startTime = LocalTime.of(12, 0), endTime = LocalTime.of(13, 0))
         runBlocking { sessions.createSession(UUID.randomUUID(), newPeriod) }
-        awaitText("Conditional subset", substring = true)
-        compose.onNodeWithText("Safe subset", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("SAFE").assertDoesNotExist()
+        awaitText("Review your timetable to get a recommendation.")
+        awaitText("Review timetable")
+        compose.onNodeWithText("You can skip", substring = true).assertDoesNotExist()
     }
 
     @Test fun coverageDialogRejectsAScheduleChangeWhileOpen() {

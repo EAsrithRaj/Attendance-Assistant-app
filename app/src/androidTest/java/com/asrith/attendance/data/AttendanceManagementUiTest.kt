@@ -2,6 +2,7 @@ package com.asrith.attendance.data
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -25,6 +26,8 @@ import com.asrith.attendance.data.demo.DemoDataStore
 import com.asrith.attendance.data.repository.RoomAttendanceSummaryRepository
 import com.asrith.attendance.data.repository.RoomTimetableImportRepository
 import com.asrith.attendance.domain.model.AttendanceStatus
+import com.asrith.attendance.domain.model.VerificationMethod
+import com.asrith.attendance.domain.repository.AttendanceDecision
 import com.asrith.attendance.ui.AttendanceApp
 import com.asrith.attendance.ui.AttendanceTheme
 import com.asrith.attendance.ui.AttendanceViewModel
@@ -103,6 +106,27 @@ class AttendanceManagementUiTest : PersistenceFixture() {
         awaitText(YearMonth.of(2027, 1).format(formatter))
     }
 
+    @Test fun subjectSummariesUseConfirmedResultsAndKeepUnverifiedSeparate() {
+        runBlocking {
+            seedSchedule()
+            val attended = recurringSession()
+            val unresolved = recurringSession(date.plusDays(1)).copy(periodId = null)
+            sessions.createSession(UUID.randomUUID(), attended)
+            sessions.createSession(UUID.randomUUID(), unresolved)
+            sessions.recordAttendance(UUID.randomUUID(), attended.id, AttendanceDecision(AttendanceStatus.PRESENT, VerificationMethod.MANUAL))
+            sessions.recordAttendance(UUID.randomUUID(), unresolved.id, AttendanceDecision(AttendanceStatus.UNVERIFIED, VerificationMethod.MANUAL))
+        }
+        val model = ManagementViewModel(subjects, calendars, timetable, sessions, sessions,
+            RoomAttendanceSummaryRepository(db.sessions()), clock(now))
+        compose.setContent { AttendanceTheme { AttendanceApp(AttendanceViewModel(SavedStateHandle()), model) } }
+
+        tap("Subjects")
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("1 attended · 0 absent · 1 unverified").fetchSemanticsNodes().size == 2
+        }
+        assertEquals(2, compose.onAllNodesWithText("100% confirmed").fetchSemanticsNodes().size)
+    }
+
     @Test fun quickActionsAndDatedPeriodEditsUpdateHomeAndCalendar() {
         val model = ManagementViewModel(subjects, calendars, timetable, sessions, sessions, RoomAttendanceSummaryRepository(db.sessions()), clock(now))
         val today = now.atZone(ZoneId.of("UTC")).toLocalDate()
@@ -160,6 +184,10 @@ class AttendanceManagementUiTest : PersistenceFixture() {
         val dayDescription = today.dayLabel() + ", today, attendance recorded"
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(dayDescription).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription(dayDescription).performScrollTo().performClick()
+        compose.onNodeWithContentDescription(dayDescription).assertIsSelected()
+        compose.onNodeWithText("Date details").assertDoesNotExist()
+        awaitText("0 scheduled · 0 recorded · 0 unmarked")
+        scrollAndTap("Open day")
         awaitText("0 scheduled")
         scrollAndTap("Cancelled and removed (1)")
         awaitText("Cancelled manually")

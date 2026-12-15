@@ -26,6 +26,7 @@ import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TimetableImportScreen(
     management: ManagementViewModel,
@@ -42,26 +43,36 @@ internal fun TimetableImportScreen(
     val draft = state.draft
     if (draft == null) {
         Screen {
-            Text("Choose a college timetable screenshot or photograph.")
-            OutlinedButton(enabled = !state.working, onClick = {
-                select.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            }) { Text("Choose image") }
-            OutlinedButton(enabled = !state.working, onClick = {
-                try {
-                    capture.launch(ocr.startCapture())
-                } catch (_: Exception) {
-                    ocr.cameraUnavailable()
+            SectionCard {
+                SectionHeading("Source image", "Choose a timetable screenshot or take a photo. Text recognition runs on this device.")
+                state.bitmap?.let { bitmap ->
+                    Image(bitmap.asImageBitmap(), "Timetable image preview", Modifier.fillMaxWidth().heightIn(max = 330.dp))
                 }
-            }) { Text("Take photo") }
-            state.bitmap?.let { bitmap ->
-                Image(bitmap.asImageBitmap(), "Timetable image preview", Modifier.fillMaxWidth().heightIn(max = 330.dp))
-                TextButton(onClick = ocr::rotate, enabled = !state.working) { Text("Rotate 90°") }
-                Button(onClick = ocr::extract, enabled = !state.working) { Text("Extract timetable") }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled = !state.working, onClick = {
+                        select.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }) { Text("Choose image") }
+                    OutlinedButton(enabled = !state.working, onClick = {
+                        try {
+                            capture.launch(ocr.startCapture())
+                        } catch (_: Exception) {
+                            ocr.cameraUnavailable()
+                        }
+                    }) { Text("Take photo") }
+                }
+                if (state.bitmap != null) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = ocr::extract, enabled = !state.working) { Text("Extract timetable") }
+                        TextButton(onClick = ocr::rotate, enabled = !state.working) { Text("Rotate 90°") }
+                    }
+                }
+                if (state.working) LinearProgressIndicator(Modifier.fillMaxWidth())
+                state.problem?.let { ErrorText(it) }
             }
-            if (state.working) LinearProgressIndicator(Modifier.fillMaxWidth())
-            state.problem?.let { ErrorText(it) }
-            TextButton(onClick = ocr::showManualReview, enabled = !state.working) { Text("Enter periods manually") }
-            TextButton(onClick = onClose) { Text("Cancel import") }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = ocr::showManualReview, enabled = !state.working) { Text("Enter periods manually") }
+                TextButton(onClick = onClose) { Text("Cancel import") }
+            }
         }
     } else {
         Observe(management.semesters, "Could not load semesters.") { semesters ->
@@ -73,6 +84,7 @@ internal fun TimetableImportScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TimetableDraftReview(
     draft: TimetableReviewDraft,
@@ -93,32 +105,59 @@ internal fun TimetableDraftReview(
     val reviewAction = rememberSubmission()
     val selected = semesters.find { it.id == draft.semesterId }
     val mode = draft.mode
-    val flagged = draft.rows.count { it.requiresReview(subjects) }
+    val sorted = draft.rows.sortedWith(compareBy({ it.day?.value ?: 8 }, { it.start }))
+    val (flagged, ready) = sorted.partition { it.requiresReview(subjects) }
     Screen {
-        Text("Review extracted periods", style = MaterialTheme.typography.titleLarge)
-        if (bitmap != null) TextButton(onClick = { showingImage = true }) { Text("View full image") }
-        if (semesters.isEmpty()) Text("Set up a semester in Settings before saving an import.")
-        ChoiceMenu(selected?.name ?: "Choose semester", semesters, Semester::name) {
-            draft.semesterId = it.id
-            draft.effectiveDate = maxOf(it.startDate, today(it.zoneId).plusDays(1)).toString()
+        SectionCard(color = MaterialTheme.colorScheme.surfaceContainer) {
+            Text("Review extracted periods", style = MaterialTheme.typography.titleLarge)
+            if (bitmap != null) {
+                Text("On-device timetable extraction", style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { showingImage = true }) { Text("View full image") }
+            }
         }
-        if (selected != null) FormField("Effective date (YYYY-MM-DD)", draft.effectiveDate, { draft.effectiveDate = it })
-        ChoiceMenu(mode?.label ?: "Choose how to save", TimetableImportMode.entries, TimetableImportMode::label) { draft.mode = it }
-        if (mode == TimetableImportMode.REPLACE) Text("Review the change through the last instructional date.")
+        SectionCard {
+            Text("Target semester and effective date", style = MaterialTheme.typography.titleMedium)
+            if (semesters.isEmpty()) Text("Set up a semester in Settings before saving an import.")
+            ChoiceMenu(selected?.name ?: "Choose semester", semesters, Semester::name) {
+                draft.semesterId = it.id
+                draft.effectiveDate = maxOf(it.startDate, today(it.zoneId).plusDays(1)).toString()
+            }
+            if (selected != null) FormField("Effective date (YYYY-MM-DD)", draft.effectiveDate, { draft.effectiveDate = it })
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TimetableImportMode.entries.forEach { option ->
+                    FilterChip(selected = mode == option, onClick = { draft.mode = option }, label = { Text(option.label) })
+                }
+            }
+            if (mode == TimetableImportMode.REPLACE) Text("Review the change through the last instructional date.")
+        }
         if (draft.rows.isEmpty()) Text("No usable periods yet. Add one manually or choose a clearer image.")
-        if (flagged > 0) Text("Periods needing review · $flagged")
-        draft.rows.sortedWith(compareBy({ it.day?.value ?: 8 }, { it.start })).groupBy { it.day }.forEach { (day, rows) ->
-            Text(day?.displayName() ?: "Weekday needed", style = MaterialTheme.typography.titleMedium)
-            rows.forEach { period ->
+        if (flagged.isNotEmpty()) {
+            val colors = MaterialTheme.colorScheme
+            SectionCard(color = colors.tertiaryContainer) {
+                Text("Needs review · ${flagged.size}", color = colors.onTertiaryContainer, style = MaterialTheme.typography.titleMedium)
+                Text("Resolve these rows before reviewing timetable changes.", color = colors.onTertiaryContainer)
+            }
+            flagged.forEach { period ->
                 key(period.id) {
                     DraftPeriodCard(period, subjects, onEdit = { editing = period }, onExclude = { draft.rows.remove(period) })
+                }
+            }
+        }
+        if (ready.isNotEmpty()) {
+            SectionHeading("Ready · ${ready.size}")
+            ready.groupBy { it.day }.forEach { (day, rows) ->
+                Text(day?.displayName() ?: "Weekday needed", style = MaterialTheme.typography.titleMedium)
+                rows.forEach { period ->
+                    key(period.id) {
+                        DraftPeriodCard(period, subjects, onEdit = { editing = period }, onExclude = { draft.rows.remove(period) })
+                    }
                 }
             }
         }
         OutlinedButton(onClick = { editing = DraftPeriod() }) { Text("Add period") }
         reviewAction.error?.let { ErrorText(it) }
         saveError?.let { ErrorText(it) }
-        Button(enabled = selected != null && mode != null && flagged == 0 && draft.rows.isNotEmpty() && !reviewAction.saving,
+        Button(enabled = selected != null && mode != null && flagged.isEmpty() && draft.rows.isNotEmpty() && !reviewAction.saving,
             onClick = {
                 saveError = null
                 reviewAction.save("Could not prepare this timetable. Review the periods and try again.", {}) {
@@ -126,8 +165,10 @@ internal fun TimetableDraftReview(
                 }
             },
         ) { Text("Review changes") }
-        TextButton(onClick = { leaving = onImage }) { Text("Back to image") }
-        TextButton(onClick = { leaving = onDiscard }) { Text("Discard import") }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { leaving = onImage }) { Text("Back to image") }
+            TextButton(onClick = { leaving = onDiscard }) { Text("Discard import") }
+        }
     }
     if (showingImage && bitmap != null) Dialog(onDismissRequest = { showingImage = false }) {
         Surface {
@@ -170,22 +211,21 @@ private fun DraftPeriodCard(row: DraftPeriod, subjects: List<Subject>, onEdit: (
         is ImportSubject.New -> selected.name
         null -> null
     }
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(name ?: row.name.ifBlank { row.code.ifBlank { "Subject needed" } }, style = MaterialTheme.typography.titleMedium)
-            Text(listOfNotNull("${row.start.ifBlank { "Start needed" }} – ${row.end.ifBlank { "End needed" }}",
-                row.code.ifBlank { null }, row.room.ifBlank { null }).joinToString(" · "))
-            if (!row.reviewed) {
-                if (row.original?.uncertainText == true) ErrorText("Text recognition · Low confidence")
-                row.original?.structure?.takeIf { it.isNotEmpty() }?.let { issues ->
-                    ErrorText("Timetable structure · " + issues.joinToString(", ") { it.label })
-                }
+    SectionCard {
+        row.day?.let { Text(it.displayName(), style = MaterialTheme.typography.labelMedium) }
+        Text(name ?: row.name.ifBlank { row.code.ifBlank { "Subject needed" } }, style = MaterialTheme.typography.titleMedium)
+        Text(listOfNotNull("${row.start.ifBlank { "Start needed" }} – ${row.end.ifBlank { "End needed" }}",
+            row.code.ifBlank { null }, row.room.ifBlank { null }).joinToString(" · "))
+        if (!row.reviewed) {
+            if (row.original?.uncertainText == true) ErrorText("Text recognition · Low confidence")
+            row.original?.structure?.takeIf { it.isNotEmpty() }?.let { issues ->
+                ErrorText("Timetable structure · " + issues.joinToString(", ") { it.label })
             }
-            if (selected == null) ErrorText(row.suggestion(subjects).issue ?: "Choose or create a subject.")
-            Row {
-                TextButton(onClick = onEdit) { Text(if (row.requiresReview(subjects)) "Review period" else "Edit period") }
-                TextButton(onClick = onExclude) { Text("Exclude") }
-            }
+        }
+        if (selected == null) ErrorText(row.suggestion(subjects).issue ?: "Choose or create a subject.")
+        Row {
+            TextButton(onClick = onEdit) { Text(if (row.requiresReview(subjects)) "Review period" else "Edit period") }
+            TextButton(onClick = onExclude) { Text("Exclude") }
         }
     }
 }

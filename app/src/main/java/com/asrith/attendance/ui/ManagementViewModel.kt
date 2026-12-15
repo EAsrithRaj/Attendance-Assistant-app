@@ -7,8 +7,12 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.viewModelScope
 import com.asrith.attendance.AttendanceApplication
 import com.asrith.attendance.data.repository.AttendanceIntelligence
+import com.asrith.attendance.domain.attendance.AttendanceCalculator
+import com.asrith.attendance.domain.model.AttendanceCounts
+import com.asrith.attendance.domain.model.SavedSessionAttendance
 import com.asrith.attendance.domain.model.AttendanceStatus
 import com.asrith.attendance.domain.model.AttendanceRecord
+import com.asrith.attendance.domain.model.AttendanceSummary
 import com.asrith.attendance.domain.model.AttendanceSummaryScope
 import com.asrith.attendance.domain.model.ClassSession
 import com.asrith.attendance.domain.model.Semester
@@ -25,6 +29,7 @@ import com.asrith.attendance.domain.repository.TimetableRepository
 import com.asrith.attendance.domain.scheduling.PeriodPlan
 import com.asrith.attendance.domain.scheduling.DatedClass
 import com.asrith.attendance.domain.scheduling.DatedSchedule
+import java.time.Instant
 import java.time.LocalDate
 import java.time.Clock
 import java.time.ZoneId
@@ -122,6 +127,15 @@ internal class ManagementViewModel(
         }
     }.distinctUntilChanged()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun subjectAttendanceReports() = combine(semesters, now) { terms, cutoff ->
+        terms.displayedSemester(cutoff)
+    }.distinctUntilChanged().flatMapLatest { semester ->
+        if (semester == null) flowOf(null) else attendanceSummary(semester).map { summary ->
+            summary?.let { SubjectAttendanceReport(semester.name, it) }
+        }
+    }
+
     fun savedClasses(semesterId: UUID, from: LocalDate, through: LocalDate) = combine(
         sessionRepository.observeSessions(semesterId, from, through),
         attendanceRepository.observeAttendance(semesterId, from, through),
@@ -130,14 +144,27 @@ internal class ManagementViewModel(
         sessions.map { DatedClass(it, results[it.id], persisted = true) }
     }
 
-    fun recordedDates(semesters: List<Semester>, from: LocalDate, through: LocalDate) =
+    fun calendarMonth(semesters: List<Semester>, from: LocalDate, through: LocalDate) =
         semesters.filter { it.startDate <= through && it.lastInstructionalDate >= from }.map { semester ->
-            savedClasses(semester.id, from, through).map { rows ->
-                rows.filter { it.attendance != null }.map { it.session.date }
+            combine(savedClasses(semester.id, from, through), now) { rows, cutoff ->
+                val recorded = rows.filter { it.attendance != null }.mapTo(mutableSetOf()) { it.session.date }
+                val completed = rows.groupBy { it.session.date }.values.map { day ->
+                    AttendanceCalculator.calculate(
+                        AttendanceSummaryScope(semester.id, semester.zoneId, from, through, cutoff),
+                        day.map { row ->
+                            val session = row.session
+                            SavedSessionAttendance(session.id, session.semesterId, session.subjectId, session.date,
+                                session.startTime, session.endTime, row.attendance?.status)
+                        },
+                    ).overall
+                }
+                CalendarMonthData(recorded, completed)
             }
         }.let { sources ->
-            if (sources.isEmpty()) flowOf(emptySet()) else combine(sources) { it.flatMap { dates -> dates }.toSet() }
-        }
+            if (sources.isEmpty()) flowOf(CalendarMonthData(emptySet(), emptyList())) else combine(sources) { months ->
+                CalendarMonthData(months.flatMap { it.recordedDates }.toSet(), months.flatMap { it.days })
+            }
+        }.distinctUntilChanged()
 
     companion object {
         val Factory = viewModelFactory {
@@ -150,3 +177,12 @@ internal class ManagementViewModel(
     }
 }
 
+
+
+internal data class CalendarMonthData(val recordedDates: Set<LocalDate>, val days: List<AttendanceCounts>)
+internal data class SubjectAttendanceReport(val semesterName: String, val summary: AttendanceSummary)
+
+internal fun List<Semester>.displayedSemester(now: Instant): Semester? =
+    lastOrNull { now.atZone(it.zoneId).toLocalDate() in it.startDate..it.endDate }
+        ?: lastOrNull { now.atZone(it.zoneId).toLocalDate() >= it.startDate }
+        ?: firstOrNull()

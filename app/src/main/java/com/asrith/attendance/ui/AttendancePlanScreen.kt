@@ -22,25 +22,6 @@ import java.time.LocalDate
 import java.util.UUID
 
 @Composable
-internal fun AttendanceForecastCard(state: ForecastState, onPlan: () -> Unit) {
-    val forecast = state.forecast
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Attendance outlook", style = MaterialTheme.typography.titleMedium)
-            val budget = forecast.actionableMisses
-            Text(if (budget == null) "Miss budget unavailable until attendance is confirmed."
-                else "Miss budget from confirmed results · $budget scheduled periods")
-            Text("Absent ${forecast.current.absent} · Past unmarked ${forecast.savedUnmarked} · Expected future ${forecast.expectedFuture}")
-            if (forecast.expectedPast > 0) Text("Past timetable periods without saved sessions · ${forecast.expectedPast}")
-            if (forecast.invalidIntervals.isNotEmpty()) ErrorText("Class times needing review · ${forecast.invalidIntervals.size}")
-            Text(coverageLabel(state))
-            TomorrowLeavePreview(state)
-            Button(onClick = onPlan) { Text("Plan attendance") }
-        }
-    }
-}
-
-@Composable
 internal fun AttendancePlanScreen(model: ManagementViewModel, semesterId: UUID, onTimetable: () -> Unit) {
     val intelligence = requireNotNull(model.intelligence)
     val states = remember(intelligence, semesterId, model) { intelligence.observe(semesterId, model.now) }
@@ -181,13 +162,26 @@ internal fun AttendancePlanContent(
         moveTo(it)
     })
     coverageReview?.let { (captured, through) ->
-        val submission = rememberSubmission()
-        val close = { coverageReview = null }
-        EditorDialog("Confirm timetable coverage", submission, close, onSave = {
-            submission.save("Could not confirm timetable coverage.", close) { confirmCoverage(captured, through) }
-        }, confirmLabel = "Confirm coverage") {
-            Text("Confirm that your timetable includes all classes, cancellations, and calendar exceptions from ${captured.planningStart.dayLabel()} through ${through.dayLabel()}.")
-        }
+        CoverageConfirmationDialog(captured, through, onClose = { coverageReview = null }, onConfirm = confirmCoverage)
+    }
+}
+
+@Composable
+internal fun CoverageConfirmationDialog(
+    forecast: AttendanceForecast,
+    through: LocalDate,
+    onClose: () -> Unit,
+    onConfirm: suspend (AttendanceForecast, LocalDate) -> Unit,
+    changedOn: LocalDate? = null,
+    onTimetable: (() -> Unit)? = null,
+) {
+    val submission = rememberSubmission()
+    EditorDialog("Confirm timetable coverage", submission, onClose, onSave = {
+        submission.save("Could not confirm timetable coverage.", onClose) { onConfirm(forecast, through) }
+    }, confirmLabel = "Confirm coverage") {
+        if (changedOn != null) Text("The first change is on ${changedOn.dayLabel()}.")
+        Text("Confirm that your timetable includes all classes, cancellations, and calendar exceptions from ${forecast.planningStart.dayLabel()} through ${through.dayLabel()}.")
+        if (onTimetable != null) TextButton(onClick = onTimetable) { Text("Open timetable setup") }
     }
 }
 

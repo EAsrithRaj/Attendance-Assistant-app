@@ -115,28 +115,39 @@ private enum class Destination(val route: String, val label: String, val icon: I
             }
         },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
                 Destination.entries.forEach { destination ->
                     NavigationBarItem(
                         selected = current == destination,
                         onClick = { open(destination) },
                         icon = { Icon(destination.icon, contentDescription = null) },
                         label = { Text(destination.label) },
-                        alwaysShowLabel = true
+                        alwaysShowLabel = true,
+                        colors = NavigationBarItemDefaults.colors(
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                        ),
                     )
                 }
             }
         }
     ) { padding ->
         NavHost(navController = nav, startDestination = Destination.Home.route, modifier = Modifier.padding(padding)) {
-            composable(Destination.Home.route) { HomeAttendanceScreen(management, ::openTimetable, gps, ::openPlan) }
+            composable(Destination.Home.route) {
+                HomeAttendanceScreen(management, ::openTimetable, gps, ::openPlan,
+                    onReviewAttendance = { open(Destination.Calendar) }, onReviewClassTimes = ::openDate)
+            }
             composable(Destination.Calendar.route) { CalendarAttendanceScreen(model, management, ::openDate) }
             composable(Destination.Subjects.route) { SubjectsScreen(management) }
             composable(Destination.Settings.route) {
-                SettingsScreen(::openTimetable, demo, gps?.let { { nav.navigate(GPS_ROUTE) { launchSingleTop = true } } },
-                    timetableImport?.let { { nav.navigate(IMPORT_TIMETABLE_ROUTE) { launchSingleTop = true } } },
-                    dailySummary?.let { { nav.navigate(SUMMARY_ROUTE) { launchSingleTop = true } } },
-                    backup?.let { { nav.navigate(BACKUP_ROUTE) { launchSingleTop = true } } })
+                SettingsScreen(
+                    management, demo, gps, dailySummary, ::openTimetable,
+                    onGps = gps?.let { { nav.navigate(GPS_ROUTE) { launchSingleTop = true } } },
+                    onImportTimetable = timetableImport?.let { { nav.navigate(IMPORT_TIMETABLE_ROUTE) { launchSingleTop = true } } },
+                    onDailySummary = dailySummary?.let { { nav.navigate(SUMMARY_ROUTE) { launchSingleTop = true } } },
+                    onBackup = backup?.let { { nav.navigate(BACKUP_ROUTE) { launchSingleTop = true } } },
+                )
             }
             composable(TIMETABLE_ROUTE) { TimetableScreen(management) }
             if (timetableImport != null) composable(IMPORT_TIMETABLE_ROUTE) {
@@ -207,31 +218,5 @@ private enum class Destination(val route: String, val label: String, val icon: I
             Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             if (action != null && onAction != null) OutlinedButton(onClick = onAction) { Text(action) }
         }
-    }
-}
-
-@Composable private fun SettingsScreen(
-    onTimetable: () -> Unit, demo: DemoDataStore?, onGps: (() -> Unit)?, onImportTimetable: (() -> Unit)?,
-    onDailySummary: (() -> Unit)?,
-    onBackup: (() -> Unit)?,
-) {
-    Screen {
-        SectionHeading("Personal preferences")
-        OutlinedCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Semester and timetable", style = MaterialTheme.typography.titleMedium)
-                Text("Set semester dates and assign subjects to weekly periods.")
-                Button(onClick = onTimetable) { Text("Open timetable setup") }
-                if (onImportTimetable != null) OutlinedButton(onClick = onImportTimetable) { Text("Import timetable") }
-            }
-        }
-        OutlinedCard(Modifier.fillMaxWidth()) {
-            ListItem(headlineContent = { Text("Attendance target") }, supportingContent = { Text("75% overall") })
-        }
-        if (onGps != null) OutlinedButton(onClick = onGps) { Text("GPS verification") }
-        if (onDailySummary != null) OutlinedButton(onClick = onDailySummary) { Text("Daily summary notifications") }
-        if (onBackup != null) OutlinedButton(onClick = onBackup) { Text("Backup and restore") }
-        if (demo != null) DemoSettings(demo)
-        Text("Your timetable and attendance are stored on this device.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
