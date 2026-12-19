@@ -16,6 +16,13 @@ class ScheduleRulesTest {
     private val last = start.plusDays(4)
     private val semester = Semester(UUID.randomUUID(), "Spring", start, last, last.plusDays(7), ZoneId.of("Asia/Kolkata"))
 
+    @Test fun aSemesterCannotExceedTheRestorableSpan() {
+        ScheduleRules.requireSemester(semester.copy(endDate = start.plusDays(3_660)))
+        assertThrows(IllegalArgumentException::class.java) {
+            ScheduleRules.requireSemester(semester.copy(endDate = start.plusDays(3_661)))
+        }
+    }
+
     @Test fun timeRangesRequireIncreasingMinutePrecision() {
         val nine = LocalTime.of(9, 0)
         ScheduleRules.requireTimeRange(nine, nine.plusMinutes(1))

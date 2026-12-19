@@ -44,7 +44,8 @@ internal class WorkspaceBackup(
                     .put("tables", BackupRows.export(db.openHelper.writableDatabase))
                     .put("settings", BackupPreferences.export(source))
             }
-            open().use { BackupFormat.write(it, password, document) }
+            ensureActive()
+            BackupFormat.write(open, password, document)
         }
     }
 

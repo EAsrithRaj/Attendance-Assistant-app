@@ -29,7 +29,7 @@ internal object BackupFormat {
     private val random = SecureRandom()
     private val headerSize = magic.size + 1 + SALT_BYTES + NONCE_BYTES
 
-    fun write(output: OutputStream, password: CharArray, document: JSONObject) {
+    fun write(open: () -> OutputStream, password: CharArray, document: JSONObject) {
         if (password.size !in 8..256) throw BackupException("Use a password with 8 to 256 characters.")
         val bytes = document.toString().toByteArray(Charsets.UTF_8)
         try {
@@ -38,8 +38,11 @@ internal object BackupFormat {
             val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
             val header = magic + byteArrayOf(FORMAT) + salt + nonce
             val encrypted = cipher(Cipher.ENCRYPT_MODE, password, header).doFinal(bytes)
-            output.write(header)
-            output.write(encrypted)
+            // A document provider may truncate its destination as soon as we open it.
+            open().use { output ->
+                output.write(header)
+                output.write(encrypted)
+            }
         } finally {
             bytes.fill(0)
         }

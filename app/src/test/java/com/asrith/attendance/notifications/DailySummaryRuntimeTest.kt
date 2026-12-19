@@ -45,6 +45,28 @@ class DailySummaryRuntimeTest : PersistenceFixture() {
     private val cutoff get() = date.atTime(20, 30).atZone(semester.zoneId).toInstant()
     private val time = MutableClock(cutoff.minusSeconds(3600))
 
+    @Test fun retryingASavedTimeAfterSchedulerFailureActuallySchedulesIt() = runBlocking<Unit> {
+        seedSchedule()
+        val jobs = RecordingJobs()
+        val runtime = runtime(object : DailySummaryJobs by jobs {
+            var first = true
+            override suspend fun enqueue(slot: DailySummarySlot, now: Instant, resetDelay: Boolean) {
+                if (first) {
+                    first = false
+                    throw java.io.IOException("Scheduler unavailable")
+                }
+                jobs.enqueue(slot, now, resetDelay)
+            }
+        })
+        val preferences = DailySummaryPreferences(enabled = true)
+        val failed = runCatching { runtime.save(preferences) }.exceptionOrNull()
+        assertTrue(failed is java.io.IOException)
+        assertEquals(preferences, runtime.settings.value)
+        assertTrue(jobs.pending.isEmpty())
+        runtime.save(preferences)
+        assertEquals(setOf(DailySummarySlot(semester.id, date, cutoff)), jobs.pending)
+    }
+
     @After fun clearSummary() {
         app.deleteSharedPreferences(preferenceName)
         manager.cancelAll()

@@ -4,35 +4,41 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.asrith.attendance.domain.model.Semester
 import com.asrith.attendance.domain.model.Subject
 import com.asrith.attendance.domain.model.TimetablePeriod
 import com.asrith.attendance.domain.model.TimetablePeriodRevision
 import java.time.DayOfWeek
-import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 import java.util.UUID
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun TimetableScreen(model: ManagementViewModel) {
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var semesterEditor by rememberSaveable { mutableStateOf<String?>(null) }
     Screen {
-        SectionHeading("Weekly periods", "Choose a semester, then assign subjects to weekly class times.")
-        Button(onClick = { semesterEditor = "new" }) { Text("Add semester") }
+        val now by model.now.collectAsStateWithLifecycle()
         Observe(model.semesters, "Could not load semesters.") { semesters ->
-            val semester = semesters.find { it.id.toString() == selectedId }
-                ?: semesters.lastOrNull { model.today(it.zoneId) in it.startDate..it.endDate }
-                ?: semesters.lastOrNull()
+            val semester = semesters.find { it.id.toString() == selectedId } ?: semesters.displayedSemester(now)
             if (semester == null) {
-                Text("No semester yet. Add semester dates before creating periods.")
+                SectionCard {
+                    SectionHeading("Start with your semester", "Set your dates and time zone. Then add a subject and its weekly class times.")
+                    Button(onClick = { semesterEditor = "new" }) { Text("Add semester") }
+                }
             } else {
-                ChoiceMenu("Semester: ${semester.name}", semesters, Semester::name) { selectedId = it.id.toString() }
-                Text("${semester.startDate} to ${semester.endDate} · ${semester.zoneId.id}")
-                TextButton(onClick = { semesterEditor = semester.id.toString() }) { Text("Edit semester") }
+                SectionCard {
+                    ChoiceMenu("Semester: ${semester.name}", semesters, Semester::name) { selectedId = it.id.toString() }
+                    Text("${semester.startDate} to ${semester.endDate}", style = MaterialTheme.typography.titleSmall)
+                    Text("Classes through ${semester.lastInstructionalDate} · ${semester.zoneId.id}",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.item)) {
+                        TextButton(onClick = { semesterEditor = semester.id.toString() }) { Text("Edit semester") }
+                        TextButton(onClick = { semesterEditor = "new" }) { Text("Add semester") }
+                    }
+                }
                 key(semester.id) { SemesterPeriods(model, semester) }
             }
             semesterEditor?.let { selected ->
@@ -50,7 +56,7 @@ import java.util.UUID
 }
 
 @Composable
-private fun SemesterEditor(
+internal fun SemesterEditor(
     model: ManagementViewModel,
     semester: Semester?,
     onClose: () -> Unit,
@@ -88,6 +94,7 @@ private fun SemesterEditor(
 
 private data class PeriodSelection(val period: TimetablePeriod, val revision: TimetablePeriodRevision)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun SemesterPeriods(model: ManagementViewModel, semester: Semester) {
     val periods = remember(model, semester.id) { model.periods(semester.id) }
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -96,8 +103,16 @@ private data class PeriodSelection(val period: TimetablePeriod, val revision: Ti
     val today = model.today(semester.zoneId)
     Observe(model.subjects, "Could not load subjects for timetable setup.") { subjects ->
         val active = subjects.filter(Subject::isActive)
-        Button(onClick = { adding = true }, enabled = active.isNotEmpty()) { Text("Add period") }
-        if (active.isEmpty()) Text("Add an active subject in Subjects to create periods.")
+        var addingSubject by rememberSaveable { mutableStateOf(false) }
+        if (active.isEmpty()) {
+            SectionHeading("Weekly periods", "Add a subject to start scheduling classes.")
+            Button(onClick = { addingSubject = true }) { Text("Add subject") }
+        } else {
+            ActionRow(action = { Button(onClick = { adding = true }) { Text("Add period") } }) {
+                SectionHeading("Weekly periods")
+            }
+        }
+        if (addingSubject) SubjectEditor(null, model) { addingSubject = false }
         if (adding) PeriodEditor(model, semester, active, existing = null, onClose = { adding = false })
         editing?.let { PeriodEditor(model, semester, subjects, it, onClose = { editing = null }) }
         ending?.let { EndPeriodEditor(model, semester, it, onClose = { ending = null }) }
@@ -105,20 +120,25 @@ private data class PeriodSelection(val period: TimetablePeriod, val revision: Ti
         Observe(periods, "Could not load timetable periods.") { plans ->
             val revisions = plans.flatMap { plan -> plan.revisions.map { PeriodSelection(plan.period, it) } }
                 .sortedWith(compareBy({ it.revision.weekday }, { it.revision.startTime }, { it.revision.effectiveFrom }))
-            if (revisions.isEmpty()) Text("No weekly periods in this semester.")
-            revisions.forEach { entry ->
-                key(entry.period.id, entry.revision.effectiveFrom) {
-                    val revision = entry.revision
-                    val subject = subjects.find { it.id == entry.period.subjectId }
-                    val last = revision.effectiveUntilExclusive.minusDays(1)
-                    OutlinedCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(subject?.name ?: "Unknown subject", style = MaterialTheme.typography.titleMedium)
-                            Text("${revision.weekday.label()} · ${revision.startTime}–${revision.endTime}" +
-                                (revision.roomNumber?.let { " · Room $it" } ?: ""))
-                            Text("${revision.effectiveFrom} to $last", style = MaterialTheme.typography.bodySmall)
+            if (revisions.isEmpty() && active.isNotEmpty()) {
+                Text("No weekly periods yet. Add a recurring class here or use Calendar for a one-off class.")
+            }
+            val names = subjects.associate { it.id to it.name }
+            revisions.groupBy { it.revision.weekday }.forEach { (weekday, entries) ->
+                SectionCard {
+                    Text(weekday.label(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    entries.forEachIndexed { index, entry ->
+                        val revision = entry.revision
+                        key(entry.period.id, revision.effectiveFrom) {
+                            if (index > 0) HorizontalDivider()
+                            val last = revision.effectiveUntilExclusive.minusDays(1)
+                            Text(names[entry.period.subjectId] ?: "Unknown subject", style = MaterialTheme.typography.titleMedium)
+                            Text("${revision.startTime}–${revision.endTime}" + (revision.roomNumber?.let { " · Room $it" } ?: ""),
+                                style = MaterialTheme.typography.bodyMedium)
+                            Text("${revision.effectiveFrom} to $last", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (last > today) {
-                                Row {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.item)) {
                                     if (maxOf(today.plusDays(1), revision.effectiveFrom.plusDays(1)) <= last) {
                                         TextButton(onClick = { editing = entry }) { Text("Edit future dates") }
                                     }
@@ -218,4 +238,4 @@ private fun EndPeriodEditor(model: ManagementViewModel, semester: Semester, sele
     }
 }
 
-private fun DayOfWeek.label() = getDisplayName(TextStyle.FULL, Locale.getDefault())
+internal fun DayOfWeek.label() = getDisplayName(TextStyle.FULL, Locale.getDefault())

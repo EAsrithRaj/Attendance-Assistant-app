@@ -72,9 +72,10 @@ internal class DailySummaryRuntime(
     suspend fun save(preferences: DailySummaryPreferences) = withContext(Dispatchers.IO) {
         writes.withLock {
             if (retired) return@withLock
-            if (preferences == settings.value) return@withLock
+            // A previous enqueue can fail after preferences have been committed.
+            val changed = preferences != settings.value
             store.save(preferences)
-            jobs.cancel()
+            if (changed || !preferences.enabled) jobs.cancel()
             if (preferences.enabled) reconcile(personal.calendar.observeSemesters().first())
         }
     }

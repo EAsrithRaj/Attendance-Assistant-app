@@ -129,6 +129,24 @@ class LeavePlannerTest {
         assertEquals(AttendanceProjection(7, 1), advice.subset?.result?.projected)
     }
 
+    @Test fun savedPresenceOverlappingPlannedAttendancePreventsSafeAdvice() {
+        val saved = period(tomorrow, 9)
+        val simultaneous = period(tomorrow, 9)
+        val forecast = forecast(AttendanceProjection(6, 0), saved, simultaneous,
+            records = listOf(record(saved, AttendanceStatus.PRESENT)))
+        val draft = AttendanceScenario.forDate(forecast, tomorrow)
+        val advice = LeavePlanner.day(forecast, draft, tomorrow)
+        assertEquals(LeaveConfidence.CONDITIONAL, advice.confidence)
+        val projection = requireNotNull(advice.result)
+        assertTrue(ForecastUncertainty.OVERLAPPING_ATTENDANCE in projection.uncertainty)
+        assertEquals(1, projection.attending)
+        assertEquals(1, projection.savedPresent)
+        assertEquals(AttendanceProjection(8, 0), projection.projected)
+
+        val alternative = draft.chooseDay(tomorrow, PlannedAttendance.MISS)
+        assertEquals(LeaveConfidence.SAFE, LeavePlanner.day(forecast, alternative, tomorrow).confidence)
+    }
+
     private fun forecast(current: AttendanceProjection, vararg periods: ClassSession, records: List<AttendanceRecord> = emptyList()) =
         AttendanceForecast.resolve(AttendanceForecastSnapshot(semester, emptyList(), emptyList(), periods.toList(), records), now)
             .copy(current = current)

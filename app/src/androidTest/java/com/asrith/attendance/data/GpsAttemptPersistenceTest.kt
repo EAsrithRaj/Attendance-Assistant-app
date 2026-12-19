@@ -6,6 +6,8 @@ import com.asrith.attendance.data.local.entity.GpsAttemptEntity
 import com.asrith.attendance.domain.attendance.GpsReason
 import com.asrith.attendance.domain.attendance.GpsVerdict
 import com.asrith.attendance.domain.model.AttendanceStatus
+import com.asrith.attendance.domain.model.SemesterDayKind
+import com.asrith.attendance.domain.model.SemesterDayOverride
 import com.asrith.attendance.domain.model.VerificationMethod
 import com.asrith.attendance.domain.repository.AttendanceDecision
 import com.asrith.attendance.domain.repository.PersistenceConflict
@@ -30,6 +32,22 @@ class GpsAttemptPersistenceTest : PersistenceFixture() {
     private val settings = GpsSettings(CampusCentre.rounded(17.5, 78.5), enabled = true, autoPresent = true, version = "setup")
     private val inside = GpsVerdict(distanceMetres = 23, accuracyMetres = 5, fixAgeSeconds = 1)
     private val attempts get() = GpsAttempts(db, sessions) { time }
+
+    @Test fun removingTemporaryHolidayRearmsTheOriginalUnstartedCheckOnlyOnce() = runBlocking<Unit> {
+        seedSchedule()
+        val first = attempts.reconcile(settings).single()
+        calendars.saveDayOverride(SemesterDayOverride(semester.id, date, SemesterDayKind.HOLIDAY, null, null))
+        assertTrue(attempts.reconcile(settings).isEmpty())
+        assertEquals(GpsReason.SCHEDULE_CHANGED.name, db.gpsAttempts().get(first.id)?.reason)
+        calendars.removeDayOverride(semester.id, date)
+        advance(60_000)
+        assertEquals(listOf(first), attempts.reconcile(settings))
+        advance(first.targetAt - time.wall)
+        val claim = attempts.claim(first.id, first.planVersion, settings) as GpsClaim.Sample
+        attempts.complete(claim, inside, settings)
+        assertTrue(attempts.reconcile(settings).isEmpty())
+        assertEquals(AttendanceStatus.PRESENT, sessions.attendance(requireNotNull(claim.row.sessionId))?.status)
+    }
 
     @Test fun automatedMarkingStartsOffAndReviewOnlyWaitsForManualConfirmation() = runBlocking<Unit> {
         assertFalse(GpsSettings().enabled)

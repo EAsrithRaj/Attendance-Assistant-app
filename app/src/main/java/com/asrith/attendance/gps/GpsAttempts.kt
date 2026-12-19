@@ -71,9 +71,9 @@ internal class GpsAttempts(
                         ) continue
                         val existing = dao.get(plan.id)
                         if (existing == null) dao.insert(plan)
-                        else if (existing.planVersion != plan.planVersion &&
-                            (existing.state == "PENDING" || existing.startedAt == null && existing.state == "SKIPPED" &&
-                                existing.reason in setOf(GpsReason.DISABLED.name, GpsReason.SCHEDULE_CHANGED.name))
+                        else if (existing.state == "PENDING" && existing.planVersion != plan.planVersion ||
+                            existing.startedAt == null && existing.state == "SKIPPED" &&
+                            existing.reason in setOf(GpsReason.DISABLED.name, GpsReason.SCHEDULE_CHANGED.name)
                         ) {
                             dao.update(if (existing.targetAt == plan.targetAt && existing.deadlineAt == plan.deadlineAt)
                                 plan.copy(plannedAt = existing.plannedAt, plannedElapsedMillis = existing.plannedElapsedMillis,

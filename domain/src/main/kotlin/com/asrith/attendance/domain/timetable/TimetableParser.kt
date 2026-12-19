@@ -149,16 +149,21 @@ object TimetableParser {
                 currentDay = dayHeader
                 pendingTime = null
             }
-            val matchedRanges = ranges(line)
+            // One OCR element can contain both the time range and a course name.
+            val body = line.filterNot { it == dayHeader }
+            val matchedRanges = ranges(body)
             val range = matchedRanges.singleOrNull()
-            val body = line.filter { it != dayHeader && matchedRanges.none { range -> it in range.tokens } }
-            if (body.isEmpty()) {
+            val source = body.joinToString(" ") { it.text }
+            val text = matchedRanges.asReversed().fold(source) { remaining, part ->
+                remaining.removeRange(part.span)
+            }.trim(' ', ':', '-', '–', '—')
+            if (text.isBlank()) {
                 pendingTime = range
                 return@mapNotNull null
             }
             val attached = pendingTime.takeIf { range == null && matchedRanges.isEmpty() }
             pendingTime = null
-            candidate(body.joinToString(" ") { it.text }, body.bounds(), line.any(::lowConfidence) ||
+            candidate(text, body.bounds(), line.any(::lowConfidence) ||
                 currentDay?.let(::lowConfidence) == true || attached?.tokens?.any(::lowConfidence) == true,
                 currentDay?.text?.let(::day), (range ?: attached)?.times, buildSet {
                     if (matchedRanges.size > 1) add(StructuralIssue.SPAN)
@@ -203,7 +208,7 @@ object TimetableParser {
             val end = clock(values[4], values[5], values[6])
             val ambiguous = listOf(values[1] to values[3], values[4] to values[6])
                 .any { (hour, suffix) -> suffix.isEmpty() && hour.length == 1 && hour.toInt() in 1..7 }
-            RangeText(parts, parts.bounds(), if (!ambiguous && start != null && end != null && start < end) start to end else null)
+            RangeText(parts, parts.bounds(), match.range, if (!ambiguous && start != null && end != null && start < end) start to end else null)
         }.toList()
     }
 
@@ -236,6 +241,6 @@ object TimetableParser {
 
     private data class DayHeader(val day: DayOfWeek, val token: OcrToken)
     private data class Header(val box: OcrBox, val times: Pair<LocalTime, LocalTime>?, val uncertain: Boolean, val tokens: List<OcrToken>)
-    private data class RangeText(val tokens: List<OcrToken>, val box: OcrBox, val times: Pair<LocalTime, LocalTime>?)
+    private data class RangeText(val tokens: List<OcrToken>, val box: OcrBox, val span: IntRange, val times: Pair<LocalTime, LocalTime>?)
     private data class Grid(val daysHorizontal: Boolean, val days: List<DayHeader>, val slots: List<Header>)
 }

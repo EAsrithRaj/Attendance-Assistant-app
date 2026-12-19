@@ -1,27 +1,33 @@
 package com.asrith.attendance.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.asrith.attendance.domain.attendance.AttendanceProjection
 import com.asrith.attendance.domain.model.AttendanceCounts
 import com.asrith.attendance.domain.model.Subject
+import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
-@Composable internal fun SubjectsScreen(model: ManagementViewModel) {
+@Composable internal fun SubjectsScreen(model: ManagementViewModel, records: (UUID) -> Unit) {
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
     var deactivation by rememberSaveable { mutableStateOf<String?>(null) }
     Screen {
-        Button(onClick = { editor = "new" }, modifier = Modifier.align(Alignment.End)) { Text("Add subject") }
+        ActionRow(action = { Button(onClick = { editor = "new" }) { Text("Add subject") } }) {
+            SectionHeading("Your courses")
+        }
         Observe(model.subjects, "Could not load subjects.") { subjects ->
             if (subjects.isEmpty()) {
                 Text("Add your courses before setting up a timetable.")
@@ -35,7 +41,7 @@ import kotlinx.coroutines.flow.map
                     Load.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     Load.Failed -> {
                         ErrorText("Attendance totals could not be loaded.")
-                        SubjectCards(subjects, emptyMap(), { editor = it.toString() }, { deactivation = it.toString() })
+                        SubjectCards(subjects, null, records, { editor = it.toString() }, { deactivation = it.toString() })
                     }
                     is Load.Ready -> {
                         loaded.value?.let { report ->
@@ -45,7 +51,7 @@ import kotlinx.coroutines.flow.map
                                 SubjectAttendance(report.summary.overall)
                             }
                         }
-                        SubjectCards(subjects, loaded.value?.summary?.bySubject.orEmpty(),
+                        SubjectCards(subjects, loaded.value?.summary?.bySubject, records,
                             { editor = it.toString() }, { deactivation = it.toString() })
                     }
                 }
@@ -77,25 +83,35 @@ import kotlinx.coroutines.flow.map
 @Composable
 private fun SubjectCards(
     subjects: List<Subject>,
-    attendance: Map<UUID, AttendanceCounts>,
+    attendance: Map<UUID, AttendanceCounts>?,
+    records: (UUID) -> Unit,
     edit: (UUID) -> Unit,
     deactivate: (UUID) -> Unit,
 ) {
-    subjects.sortedByDescending(Subject::isActive).forEach { subject ->
-        key(subject.id) {
-            SectionCard {
-                Text(subject.name, style = MaterialTheme.typography.titleMedium)
-                listOfNotNull(subject.code, "Inactive".takeUnless { subject.isActive }).joinToString(" · ")
-                    .takeIf(String::isNotEmpty)?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    subjects.groupBy { it.isActive }.toSortedMap(reverseOrder()).forEach { (active, group) ->
+        if (!active) SectionHeading("Inactive subjects")
+        SectionCard {
+            group.forEachIndexed { index, subject ->
+                key(subject.id) {
+                    if (index > 0) HorizontalDivider()
+                    Text(subject.name, style = MaterialTheme.typography.titleMedium)
+                    listOfNotNull(subject.code, "Inactive".takeUnless { subject.isActive }).joinToString(" · ")
+                        .takeIf(String::isNotEmpty)?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    if (attendance != null) {
+                        attendance[subject.id]?.let { SubjectAttendance(it) }
+                            ?: Text("No results this semester", style = MaterialTheme.typography.bodySmall)
                     }
-                attendance[subject.id]?.let { SubjectAttendance(it) }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { edit(subject.id) },
-                        modifier = Modifier.semantics { contentDescription = "Edit ${subject.name}" }) { Text("Edit") }
-                    if (subject.isActive) {
-                        TextButton(onClick = { deactivate(subject.id) },
-                            modifier = Modifier.semantics { contentDescription = "Deactivate ${subject.name}" }) { Text("Deactivate") }
+                    FlowRow {
+                        TextButton(onClick = { records(subject.id) },
+                            modifier = Modifier.semantics { contentDescription = "View records for ${subject.name}" }) { Text("View records") }
+                        TextButton(onClick = { edit(subject.id) },
+                            modifier = Modifier.semantics { contentDescription = "Edit ${subject.name}" }) { Text("Edit") }
+                        if (active) TextButton(onClick = { deactivate(subject.id) },
+                            modifier = Modifier.semantics { contentDescription = "Deactivate ${subject.name}" }) {
+                            Text("Deactivate", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
@@ -106,13 +122,58 @@ private fun SubjectCards(
 @Composable
 private fun SubjectAttendance(counts: AttendanceCounts) {
     val result = AttendanceProjection(counts.present.toLong(), counts.absent.toLong())
-    val ratio = result.formattedAttendance()
-    Text(ratio?.let { "$it confirmed" } ?: "No confirmed attendance", style = MaterialTheme.typography.headlineSmall)
+    Text(result.formattedAttendance()?.let { "$it confirmed" } ?: "No confirmed attendance",
+        style = MaterialTheme.typography.titleSmall,
+        color = when (result.meetsTarget) {
+            true -> MaterialTheme.colorScheme.primary
+            false -> MaterialTheme.colorScheme.error
+            null -> MaterialTheme.colorScheme.onSurfaceVariant
+        })
     Text("${counts.present} attended · ${counts.absent} absent · ${counts.unverified} unverified",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-@Composable private fun SubjectEditor(subject: Subject?, model: ManagementViewModel, onClose: () -> Unit) {
+@Composable
+internal fun SubjectRecordsScreen(model: ManagementViewModel, id: UUID, onDate: (LocalDate) -> Unit) {
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    val now by model.now.collectAsStateWithLifecycle()
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = Space.contentWidth).fillMaxWidth().padding(horizontal = Space.inset)) {
+            Observe(model.subjects, "Could not load subjects.") { subjects ->
+                val subject = subjects.find { it.id == id }
+                if (subject == null) Text("Subject unavailable.") else {
+                    Observe(model.semesters, "Could not load semesters.") { terms ->
+                        val term = terms.find { it.id.toString() == selected } ?: terms.displayedSemester(now)
+                        if (term == null) Text("Add a semester to start tracking classes.") else {
+                            val history = remember(model, term, id) { model.subjectHistory(term, id) }
+                            Observe(history, "Could not load subject records.") { rows ->
+                                LazyColumn(verticalArrangement = Arrangement.spacedBy(Space.item),
+                                    contentPadding = PaddingValues(vertical = Space.group)) {
+                                    item {
+                                        SectionHeading(subject.name, "Select a saved period to review its date and correct attendance.")
+                                        ChoiceMenu(term.name, terms, { it.name }) { selected = it.id.toString() }
+                                    }
+                                    if (rows.isEmpty()) item { Text("No saved classes in this semester.") }
+                                    items(rows, key = { it.session.id.toString() }) { row ->
+                                        SectionCard(modifier = Modifier.clickable(role = Role.Button, onClickLabel = "Open day") {
+                                            onDate(row.session.date)
+                                        }) {
+                                            Text(row.session.date.dayLabel(), style = MaterialTheme.typography.titleSmall)
+                                            Text("${row.session.startTime}–${row.session.endTime}", style = MaterialTheme.typography.bodyMedium)
+                                            AttendanceStateLabel(row.attendance?.status)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable internal fun SubjectEditor(subject: Subject?, model: ManagementViewModel, onClose: () -> Unit) {
     var name by rememberSaveable { mutableStateOf(subject?.name.orEmpty()) }
     var code by rememberSaveable { mutableStateOf(subject?.code.orEmpty()) }
     val id = rememberSaveable { subject?.id?.toString() ?: UUID.randomUUID().toString() }
@@ -123,9 +184,7 @@ private fun SubjectAttendance(counts: AttendanceCounts) {
             submission.save("Could not save this subject.", onClose) { model.saveSubject(updated) }
         },
     ) {
-        OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth(), enabled = !submission.saving)
-        OutlinedTextField(code, { code = it }, label = { Text("Code (optional)") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth(), enabled = !submission.saving)
+        FormField("Name", name, { name = it }, !submission.saving)
+        FormField("Code (optional)", code, { code = it }, !submission.saving)
     }
 }

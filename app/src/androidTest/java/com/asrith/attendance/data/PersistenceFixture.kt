@@ -20,7 +20,7 @@ import java.util.UUID
 import org.junit.After
 import org.junit.Before
 
-abstract class PersistenceFixture {
+abstract class PersistenceFixture(private val composeTest: Boolean = false) {
     internal lateinit var db: AttendanceDatabase
     internal lateinit var subjects: RoomSubjectRepository
     internal lateinit var calendars: RoomSemesterCalendarRepository
@@ -39,6 +39,13 @@ abstract class PersistenceFixture {
         db = Room.inMemoryDatabaseBuilder<AttendanceDatabase>(ApplicationProvider.getApplicationContext())
             .addCallback(DatabaseConstraints)
             .allowMainThreadQueries()
+            .apply {
+                // Robolectric's paused UI clock does not track Room's query pool.
+                // Keep real asynchronous dispatch on Android and in the repository race tests.
+                if (composeTest && System.getProperty("java.vm.name") != "Dalvik") {
+                    setQueryExecutor { it.run() }
+                }
+            }
             .build()
         subjects = RoomSubjectRepository(db)
         calendars = RoomSemesterCalendarRepository(db)

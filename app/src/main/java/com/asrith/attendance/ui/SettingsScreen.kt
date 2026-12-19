@@ -1,6 +1,5 @@
 package com.asrith.attendance.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.HorizontalDivider
@@ -23,7 +23,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,7 +33,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.asrith.attendance.data.demo.DemoDataStore
 import com.asrith.attendance.gps.GpsRuntime
 import com.asrith.attendance.notifications.DailySummaryRuntime
-import kotlinx.coroutines.flow.catch
 
 @Composable
 internal fun SettingsScreen(
@@ -48,23 +46,19 @@ internal fun SettingsScreen(
     onDailySummary: (() -> Unit)?,
     onBackup: (() -> Unit)?,
 ) {
-    val demoState = demo?.state?.collectAsStateWithLifecycle()?.value
     val gpsConfig = gps?.settings?.state?.collectAsStateWithLifecycle()?.value
     val notificationConfig = summary?.settings?.collectAsStateWithLifecycle()?.value
     val now by model.now.collectAsStateWithLifecycle()
-    val semesterStream = remember(model) { model.semesters.catch { emit(emptyList()) } }
-    val semesters by semesterStream.collectAsStateWithLifecycle(initialValue = emptyList())
-    val semester = semesters.displayedSemester(now)
-    val colors = MaterialTheme.colorScheme
     Screen {
-        Text(if (demoState?.workspace == null) "Personal preferences" else "Demo preferences", style = MaterialTheme.typography.titleLarge)
-        StatusPill("Overall target · 75%", colors.primaryContainer, colors.onPrimaryContainer)
-        SettingsGroup("Timetable") {
-            SettingsLink(Icons.Filled.DateRange, "Open timetable setup",
-                semester?.let { "${it.name} · Weekly periods and revisions" } ?: "Set semester dates and add weekly periods", onTimetable)
+        SettingsGroup("Academic setup") {
+            Observe(model.semesters, "Could not load the current semester.") { semesters ->
+                val semester = semesters.displayedSemester(now)
+                SettingsLink(Icons.Filled.DateRange, "Open timetable setup",
+                    semester?.let { "${it.name} · Edit dates and weekly periods" } ?: "Set semester dates and add weekly periods", onTimetable)
+            }
             if (onImportTimetable != null) {
                 HorizontalDivider()
-                SettingsLink(Icons.Filled.DateRange, "Import timetable", "Review periods extracted from a photo or screenshot", onImportTimetable)
+                SettingsLink(Icons.Filled.Add, "Import timetable", "Review classes from an image", onImportTimetable)
             }
         }
         if (onGps != null || onDailySummary != null) {
@@ -88,20 +82,23 @@ internal fun SettingsScreen(
                 SettingsLink(Icons.Filled.Lock, "Backup and restore", "Password-encrypted workspace file", onBackup)
             }
         }
-        if (demo != null) DemoSettings(demo)
+        if (demo != null) {
+            SectionHeading("Workspace")
+            DemoSettings(demo)
+        }
         Text("Your timetable and attendance are stored on this device.", style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant)
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
 private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
+        SectionHeading(title)
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+            shadowElevation = 1.dp,
             color = MaterialTheme.colorScheme.surface,
         ) { Column(content = content) }
     }

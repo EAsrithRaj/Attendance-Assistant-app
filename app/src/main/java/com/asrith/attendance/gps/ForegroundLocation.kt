@@ -21,6 +21,7 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -48,7 +49,11 @@ internal class ForegroundLocation(private val context: Context) {
 
     suspend fun captureCollege(): CollegeCapture {
         readiness().failure(false)?.let { throw IllegalArgumentException(it.label) }
-        val fix = request { GpsVerificationPolicy.MAX_REQUEST_MILLIS } ?: throw IllegalArgumentException(GpsReason.NO_FIX.label)
+        val fix = try {
+            request { GpsVerificationPolicy.MAX_REQUEST_MILLIS }
+        } catch (_: SecurityException) {
+            throw IllegalArgumentException(GpsReason.PERMISSION.label)
+        } ?: throw IllegalArgumentException(GpsReason.NO_FIX.label)
         val age = (SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos) / 1_000_000
         require(!LocationCompat.isMock(fix) && age in 0..GpsVerificationPolicy.MAX_AGE_MILLIS &&
             fix.hasAccuracy() && fix.accuracy > 0 && fix.accuracy <= GpsVerificationPolicy.MAX_ACCURACY_METRES) {
@@ -100,8 +105,16 @@ internal class ForegroundLocation(private val context: Context) {
                     if (continuation.isActive) continuation.resume(null)
                     return@suspendCancellableCoroutine
                 }
-                client.getCurrentLocation(request, cancellation.token).addOnCompleteListener { task ->
-                    if (continuation.isActive) continuation.resume(if (task.isSuccessful) task.result else null)
+                // Permission can change between the initial readiness check and the provider call.
+                try {
+                    client.getCurrentLocation(request, cancellation.token).addOnCompleteListener { task ->
+                        if (!continuation.isActive) return@addOnCompleteListener
+                        val failure = task.exception
+                        if (failure is SecurityException) continuation.resumeWithException(failure)
+                        else continuation.resume(if (task.isSuccessful) task.result else null)
+                    }
+                } catch (denied: SecurityException) {
+                    continuation.resumeWithException(denied)
                 }
             }
         }

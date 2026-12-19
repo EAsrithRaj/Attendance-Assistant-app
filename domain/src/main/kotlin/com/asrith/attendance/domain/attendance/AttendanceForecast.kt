@@ -65,6 +65,7 @@ data class AttendanceForecast(
     val expectedPast: Int,
     val days: List<ForecastDay>,
     val invalidIntervals: List<InvalidForecastPeriod> = emptyList(),
+    val firstUnresolvedDate: LocalDate? = null,
 ) {
     val today = asOf.atZone(semester.zoneId).toLocalDate()
     val planningStart = maxOf(today, semester.startDate)
@@ -99,6 +100,7 @@ data class AttendanceForecast(
             val savedByDay = snapshot.sessions.groupBy { it.date }
             val overrides = snapshot.overrides.associateBy { it.date }
             var expectedPast = 0
+            var firstUnresolvedDate: LocalDate? = null
             val invalidIntervals = mutableListOf<InvalidForecastPeriod>()
             val days = buildList {
                 var date = semester.startDate
@@ -115,7 +117,12 @@ data class AttendanceForecast(
                             invalidToday.add(InvalidForecastPeriod(key, session.subjectId, session.startTime, session.endTime, session.roomNumber))
                             return@mapNotNull null
                         }
-                        if (!row.persisted && interval.end <= asOf) expectedPast++
+                        if (interval.end <= asOf) {
+                            if (!row.persisted) expectedPast++
+                            if (firstUnresolvedDate == null &&
+                                (row.attendance == null || row.attendance?.status == AttendanceStatus.UNVERIFIED)
+                            ) firstUnresolvedDate = date
+                        }
                         ForecastPeriod(
                             key, session.subjectId, session.startTime, session.endTime, session.roomNumber,
                             interval.start, interval.end, row.attendance?.status,
@@ -129,7 +136,7 @@ data class AttendanceForecast(
                 }
             }
             return AttendanceForecast(semester, asOf, AttendanceProjection(counts.present.toLong(), counts.absent.toLong()),
-                counts.unverified, counts.unmarked, expectedPast, days, invalidIntervals)
+                counts.unverified, counts.unmarked, expectedPast, days, invalidIntervals, firstUnresolvedDate)
         }
     }
 }
@@ -149,6 +156,7 @@ data class AttendanceScenario(
     val reviewed: Map<ForecastPeriodKey, ScenarioPeriod>,
     val choices: Map<ForecastPeriodKey, PlannedAttendance> = emptyMap(),
     val scheduleRevisions: Map<LocalDate, Long> = emptyMap(),
+    private val wholeSemester: Boolean = false,
 ) {
     init {
         require(choices.keys.all { reviewed[it]?.selectable == true })
@@ -170,13 +178,20 @@ data class AttendanceScenario(
         return forDate(forecast, date).copy(choices = choices.filterKeys { it.date <= date })
     }
 
-    fun isStale(forecast: AttendanceForecast) = reviewed != describe(forecast, through) ||
+    fun isStale(forecast: AttendanceForecast) =
+        through != currentHorizon(forecast) || reviewed != describe(forecast, through) ||
         scheduleRevisions.filterKeys { it >= forecast.planningStart } != revisionsThrough(forecast, through)
+
+    private fun currentHorizon(forecast: AttendanceForecast): LocalDate {
+        val last = forecast.semester.lastInstructionalDate
+        return if (wholeSemester) last else minOf(through, last)
+    }
 
     /** Match the occurrence and schedule details. A replacement or changed time needs a new choice. */
     fun rebase(forecast: AttendanceForecast): AttendanceScenario {
-        val updated = describe(forecast, through)
-        return forDate(forecast, through).copy(choices = choices.filterKeys { key ->
+        val horizon = currentHorizon(forecast)
+        val updated = describe(forecast, horizon)
+        return forDate(forecast, horizon).copy(choices = choices.filterKeys { key ->
             updated[key]?.selectable == true && updated[key] == reviewed[key]
         })
     }
@@ -196,7 +211,7 @@ data class AttendanceScenario(
         val savedAbsent = periods.count { it.recordedStatus == AttendanceStatus.ABSENT }
         val remainingAfter = forecast.remaining.count { it.key.date > through && it.canPlan(forecast.asOf) }
         val covered = confirmedThrough != null && through <= confirmedThrough
-        val hasOverlap = overlapping(attending)
+        val hasOverlap = overlapping(periods.filter { it.outcome() == PlannedAttendance.ATTEND })
         var selected = TimelineProjection(forecast.current, forecast.current.meetsTarget == false)
         val conservativeBase = forecast.current.after(0, forecast.unresolvedPast)
         var conservative = TimelineProjection(conservativeBase, conservativeBase.meetsTarget == false)
@@ -227,6 +242,7 @@ data class AttendanceScenario(
     companion object {
         fun forDate(forecast: AttendanceForecast, through: LocalDate) = AttendanceScenario(
             through, describe(forecast, through), scheduleRevisions = revisionsThrough(forecast, through),
+            wholeSemester = through == forecast.semester.lastInstructionalDate,
         )
 
         private fun revisionsThrough(forecast: AttendanceForecast, through: LocalDate) =

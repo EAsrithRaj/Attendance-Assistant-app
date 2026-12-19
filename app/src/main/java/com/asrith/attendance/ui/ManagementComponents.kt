@@ -4,10 +4,16 @@ import android.database.sqlite.SQLiteConstraintException
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.asrith.attendance.domain.repository.PersistenceConflict
 import java.time.LocalDate
@@ -51,16 +57,14 @@ internal fun <T> Observe(
 }
 
 @Composable internal fun LoadError(message: String, onRetry: () -> Unit) {
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ErrorText(message)
-            TextButton(onClick = onRetry) { Text("Try again") }
-        }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.compact)) {
+        ErrorText(message)
+        TextButton(onClick = onRetry) { Text("Try again") }
     }
 }
 
 @Composable internal fun ErrorText(message: String) {
-    Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+    Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
 }
 
 internal fun Exception.userMessage(fallback: String): String = when (this) {
@@ -82,7 +86,11 @@ internal fun Exception.userMessage(fallback: String): String = when (this) {
 internal fun <T> ChoiceMenu(label: String, options: List<T>, name: (T) -> String, onSelect: (T) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = { expanded = true }, enabled = options.isNotEmpty()) { Text(label) }
+        OutlinedButton(onClick = { expanded = true }, enabled = options.isNotEmpty(), shape = MaterialTheme.shapes.small) {
+            Text(label, Modifier.weight(1f, fill = false))
+            Spacer(Modifier.width(Space.item))
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+        }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
                 DropdownMenuItem(text = { Text(name(option)) }, onClick = {
@@ -96,7 +104,7 @@ internal fun <T> ChoiceMenu(label: String, options: List<T>, name: (T) -> String
 
 @Composable internal fun FormField(label: String, value: String, onChange: (String) -> Unit, enabled: Boolean = true) {
     OutlinedTextField(value, onChange, label = { Text(label) }, singleLine = true,
-        modifier = Modifier.fillMaxWidth(), enabled = enabled)
+        modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small, enabled = enabled)
 }
 
 internal fun parseDate(value: String, label: String): LocalDate =
@@ -155,15 +163,22 @@ internal fun EditorDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     AlertDialog(
+        properties = DialogProperties(decorFitsSystemWindows = false),
+        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
         onDismissRequest = { if (!submission.saving) onClose() },
-        title = { Text(title) },
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
         text = {
+            val scroll = rememberScrollState()
+            val error = submission.error
+            LaunchedEffect(error) {
+                if (error != null) scroll.scrollTo(scroll.maxValue)
+            }
             Column(
-                Modifier.fillMaxWidth().heightIn(max = 450.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                Modifier.fillMaxWidth().heightIn(max = 450.dp).verticalScroll(scroll),
+                verticalArrangement = Arrangement.spacedBy(Space.group),
             ) {
                 content()
-                submission.error?.let { ErrorText(it) }
+                error?.let { ErrorText(it) }
             }
         },
         dismissButton = { TextButton(onClick = onClose, enabled = !submission.saving) { Text("Cancel") } },

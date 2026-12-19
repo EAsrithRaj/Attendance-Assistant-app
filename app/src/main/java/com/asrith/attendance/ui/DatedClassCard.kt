@@ -3,6 +3,8 @@ package com.asrith.attendance.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import com.asrith.attendance.domain.model.AttendanceStatus
 import com.asrith.attendance.domain.scheduling.DatedClass
 import java.time.LocalDate
@@ -27,16 +29,19 @@ internal fun DatedClassCard(
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     SectionCard {
-        Text(subjectName, style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.item),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(subjectName, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            AttendanceStateLabel(row.attendance?.status, currentLabel)
+        }
         val room = row.session.roomNumber?.let { " · Room $it" }.orEmpty()
         Text("${row.session.startTime}–${row.session.endTime}$room", style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        AttendanceStateLabel(row.attendance?.status, currentLabel)
         content()
     }
 }
 
-@Composable private fun AttendanceStateLabel(status: AttendanceStatus?, label: String) {
+@Composable internal fun AttendanceStateLabel(status: AttendanceStatus?, label: String = status.attendanceLabel()) {
     val colors = MaterialTheme.colorScheme
     val (background, foreground) = when (status) {
         AttendanceStatus.PRESENT -> colors.primaryContainer to colors.onPrimaryContainer

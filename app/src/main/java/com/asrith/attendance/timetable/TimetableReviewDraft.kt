@@ -44,16 +44,22 @@ internal data class DraftPeriod(
 
     fun requiresReview(subjects: List<Subject>): Boolean =
         (!reviewed && (original?.uncertainText == true || !original?.structure.isNullOrEmpty())) ||
-            day == null || localTimeOrNull(start) == null || localTimeOrNull(end) == null || subject(subjects) == null
+            day == null || runCatching { checkedTimes() }.isFailure || subject(subjects) == null
 
-    fun accepted(subjects: List<Subject>): TimetableImportRow {
-        require(!requiresReview(subjects)) { "Review each flagged period before continuing." }
+    private fun checkedTimes(): Pair<LocalTime, LocalTime> {
         val starts = requireNotNull(localTimeOrNull(start)) { "Enter a start time as HH:mm." }
         val ends = requireNotNull(localTimeOrNull(end)) { "Enter an end time as HH:mm." }
         ScheduleRules.requireTimeRange(starts, ends)
+        return starts to ends
+    }
+
+    fun accepted(subjects: List<Subject>): TimetableImportRow {
+        val (starts, ends) = checkedTimes()
+        val weekday = requireNotNull(day) { "Choose a weekday." }
         val selected = requireNotNull(subject(subjects)) { "Choose an existing subject or approve a new one." }
         if (selected is ImportSubject.New) require(selected.name.isNotBlank()) { "Enter the new subject name." }
-        return TimetableImportRow(id, selected, requireNotNull(day), starts, ends, room.trim().ifEmpty { null }, allowOverlap)
+        require(!requiresReview(subjects)) { "Review each flagged period before continuing." }
+        return TimetableImportRow(id, selected, weekday, starts, ends, room.trim().ifEmpty { null }, allowOverlap)
     }
 
     private fun localTimeOrNull(value: String): LocalTime? = runCatching { LocalTime.parse(value.trim()) }.getOrNull()

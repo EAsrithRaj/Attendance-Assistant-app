@@ -63,4 +63,20 @@ class GpsVerificationPolicyTest {
         assertEquals(Instant.parse("2027-01-04T04:25:00Z"),
             GpsWindow.forSession(session.copy(startTime = LocalTime.of(9, 55)), zone).start)
     }
+
+    @Test fun nonexistentClassTimesNeverCreateAnAutomaticVerificationWindow() {
+        val id = UUID.randomUUID()
+        val zone = ZoneId.of("America/New_York")
+        val session = ClassSession(id, id, id, null, LocalDate.of(2027, 3, 14),
+            LocalTime.of(1, 30), LocalTime.of(2, 15), null)
+        val gapAtStart = session.copy(startTime = LocalTime.of(2, 15), endTime = LocalTime.of(4, 0))
+        for (invalid in listOf(session, gapAtStart)) {
+            val window = GpsWindow.forSession(invalid, zone)
+            assertFalse(window.start < window.end)
+            assertFalse(window.contains(window.start))
+        }
+        val valid = GpsWindow.forSession(session.copy(endTime = LocalTime.of(3, 15)), zone)
+        assertEquals(Instant.parse("2027-03-14T07:05:00Z"), valid.start)
+        assertEquals(Instant.parse("2027-03-14T07:15:00Z"), valid.end)
+    }
 }

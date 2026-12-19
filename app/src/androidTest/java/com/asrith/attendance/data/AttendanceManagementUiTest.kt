@@ -47,7 +47,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class AttendanceManagementUiTest : PersistenceFixture() {
+class AttendanceManagementUiTest : PersistenceFixture(composeTest = true) {
     @get:Rule val compose = createComposeRule()
 
     @Test fun settingsSwitchesToTheLabeledDemoAndRemovesOnlyItsData() {

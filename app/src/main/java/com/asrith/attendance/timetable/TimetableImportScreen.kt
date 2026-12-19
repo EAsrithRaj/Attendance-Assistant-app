@@ -1,16 +1,20 @@
 package com.asrith.attendance.timetable
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,7 +48,7 @@ internal fun TimetableImportScreen(
     if (draft == null) {
         Screen {
             SectionCard {
-                SectionHeading("Source image", "Choose a timetable screenshot or take a photo. Text recognition runs on this device.")
+                SectionHeading("Choose a timetable", "Use a screenshot or photo. You can correct every period before saving.")
                 state.bitmap?.let { bitmap ->
                     Image(bitmap.asImageBitmap(), "Timetable image preview", Modifier.fillMaxWidth().heightIn(max = 330.dp))
                 }
@@ -77,8 +81,13 @@ internal fun TimetableImportScreen(
     } else {
         Observe(management.semesters, "Could not load semesters.") { semesters ->
             Observe(management.subjects, "Could not load subjects.") { subjects ->
+                var addingSemester by rememberSaveable { mutableStateOf(false) }
                 TimetableDraftReview(draft, state.bitmap, semesters, subjects, repository, management::today,
-                    onImage = ocr::showPreview, onDiscard = onClose, onSaved = onSaved)
+                    onImage = ocr::showPreview, onDiscard = onClose, onSaved = onSaved,
+                    onAddSemester = { addingSemester = true })
+                if (addingSemester) SemesterEditor(management, null, { addingSemester = false }) { id ->
+                    draft.semesterId = id
+                }
             }
         }
     }
@@ -96,6 +105,7 @@ internal fun TimetableDraftReview(
     onImage: () -> Unit,
     onDiscard: () -> Unit,
     onSaved: () -> Unit,
+    onAddSemester: (() -> Unit)? = null,
 ) {
     var editing by remember(draft) { mutableStateOf<DraftPeriod?>(null) }
     var approval by remember(draft) { mutableStateOf<TimetableImportReview?>(null) }
@@ -103,24 +113,40 @@ internal fun TimetableDraftReview(
     var saveError by remember(draft) { mutableStateOf<String?>(null) }
     var showingImage by remember(draft) { mutableStateOf(false) }
     val reviewAction = rememberSubmission()
+    BackHandler {
+        when {
+            showingImage -> showingImage = false
+            editing != null -> editing = null
+            approval != null -> approval = null
+            leaving != null -> leaving = null
+            !reviewAction.saving -> leaving = onDiscard
+        }
+    }
     val selected = semesters.find { it.id == draft.semesterId }
+    LaunchedEffect(selected?.id) {
+        if (selected != null && draft.effectiveDate.isBlank()) {
+            draft.effectiveDate = maxOf(selected.startDate, today(selected.zoneId).plusDays(1)).toString()
+        }
+    }
     val mode = draft.mode
     val sorted = draft.rows.sortedWith(compareBy({ it.day?.value ?: 8 }, { it.start }))
     val (flagged, ready) = sorted.partition { it.requiresReview(subjects) }
     Screen {
-        SectionCard(color = MaterialTheme.colorScheme.surfaceContainer) {
-            Text("Review extracted periods", style = MaterialTheme.typography.titleLarge)
-            if (bitmap != null) {
-                Text("On-device timetable extraction", style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { showingImage = true }) { Text("View full image") }
-            }
+        ActionRow(action = {
+            if (bitmap != null) TextButton(onClick = { showingImage = true }) { Text("View full image") }
+        }) {
+            SectionHeading("Review periods", if (bitmap != null) "Recognized on this device" else null)
         }
         SectionCard {
             Text("Target semester and effective date", style = MaterialTheme.typography.titleMedium)
-            if (semesters.isEmpty()) Text("Set up a semester in Settings before saving an import.")
-            ChoiceMenu(selected?.name ?: "Choose semester", semesters, Semester::name) {
-                draft.semesterId = it.id
-                draft.effectiveDate = maxOf(it.startDate, today(it.zoneId).plusDays(1)).toString()
+            if (semesters.isEmpty()) {
+                Text("Add a semester before saving these periods. Your draft stays open.", style = MaterialTheme.typography.bodyMedium)
+                if (onAddSemester != null) OutlinedButton(onClick = onAddSemester) { Text("Add semester") }
+            } else {
+                ChoiceMenu(selected?.name ?: "Choose semester", semesters, Semester::name) {
+                    draft.semesterId = it.id
+                    draft.effectiveDate = maxOf(it.startDate, today(it.zoneId).plusDays(1)).toString()
+                }
             }
             if (selected != null) FormField("Effective date (YYYY-MM-DD)", draft.effectiveDate, { draft.effectiveDate = it })
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -166,7 +192,7 @@ internal fun TimetableDraftReview(
             },
         ) { Text("Review changes") }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { leaving = onImage }) { Text("Back to image") }
+            TextButton(onClick = { leaving = onImage }) { Text(if (bitmap == null) "Choose image" else "Back to image") }
             TextButton(onClick = { leaving = onDiscard }) { Text("Discard import") }
         }
     }
@@ -195,7 +221,7 @@ internal fun TimetableDraftReview(
     leaving?.let { leave ->
         AlertDialog(
             title = { Text("Discard this draft?") },
-            text = { Text("Your timetable has no changes from this draft.") },
+            text = { Text("Unsaved period edits will be discarded. Any semester you saved will remain.") },
             onDismissRequest = { leaving = null },
             confirmButton = { TextButton(onClick = { leaving = null; leave() }) { Text("Discard draft") } },
             dismissButton = { TextButton(onClick = { leaving = null }) { Text("Keep reviewing") } },
@@ -203,6 +229,7 @@ internal fun TimetableDraftReview(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DraftPeriodCard(row: DraftPeriod, subjects: List<Subject>, onEdit: () -> Unit, onExclude: () -> Unit) {
     val selected = row.subject(subjects)
@@ -223,7 +250,7 @@ private fun DraftPeriodCard(row: DraftPeriod, subjects: List<Subject>, onEdit: (
             }
         }
         if (selected == null) ErrorText(row.suggestion(subjects).issue ?: "Choose or create a subject.")
-        Row {
+        FlowRow {
             TextButton(onClick = onEdit) { Text(if (row.requiresReview(subjects)) "Review period" else "Edit period") }
             TextButton(onClick = onExclude) { Text("Exclude") }
         }
@@ -265,8 +292,10 @@ private fun EditDraftPeriod(
         }) { Text(if (selected is ImportSubject.New) "New subject selected" else "Use as new subject") }
         if (selected == null || selected is ImportSubject.New) row.suggestion(subjects).issue?.let { ErrorText(it) }
         FormField("Room", row.room, { row = row.copy(room = it) })
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(row.allowOverlap, { row = row.copy(allowOverlap = it) })
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(row.allowOverlap, role = Role.Checkbox) { row = row.copy(allowOverlap = it) },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Checkbox(row.allowOverlap, onCheckedChange = null)
             Text("Allow this period to run in parallel")
         }
     }

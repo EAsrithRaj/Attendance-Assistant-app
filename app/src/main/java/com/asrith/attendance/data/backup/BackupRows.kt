@@ -5,6 +5,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.asrith.attendance.domain.attendance.GpsReason
+import com.asrith.attendance.domain.scheduling.ScheduleRules
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
@@ -12,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal object BackupRows {
+    private const val MAX_ROWS = 100_000
     private const val RECORDS = "attendance_records"
     private const val AUDIT = "attendance_revisions"
     private const val RECEIPTS = "write_receipts"
@@ -24,6 +26,15 @@ internal object BackupRows {
     private val sha256 = Regex("[0-9a-f]{64}")
 
     fun export(db: SupportSQLiteDatabase): JSONObject = JSONObject().also { result ->
+        val count = tables.joinToString(" + ") { "(SELECT COUNT(*) FROM $it)" }
+        db.query("SELECT $count").use {
+            if (it.moveToFirst() && it.getLong(0) > MAX_ROWS) {
+                throw BackupException("This workspace exceeds the backup limit of 100,000 records.")
+            }
+        }
+        db.query("SELECT 1 FROM semesters WHERE endDate - startDate > ${ScheduleRules.MAX_SEMESTER_SPAN_DAYS} LIMIT 1").use {
+            if (it.moveToFirst()) throw BackupException("Check your semester dates. A semester exceeds the backup limit of 3,660 days.")
+        }
         for (table in tables) {
             val rows = JSONArray()
             db.query("SELECT * FROM $table").use { cursor ->
@@ -52,7 +63,7 @@ internal object BackupRows {
             if (table !in expected) return emptyList()
             val array = payload.getJSONArray(table)
             total += array.length()
-            require(total <= 100_000)
+            require(total <= MAX_ROWS)
             val columns = db.query("PRAGMA table_info($table)").use { cursor ->
                 buildList {
                     while (cursor.moveToNext()) add(Column(cursor.getString(1), cursor.getString(2), cursor.getInt(3) != 0))
@@ -67,7 +78,7 @@ internal object BackupRows {
                 "semesters" -> {
                     val zone = row.text("zoneId")
                     require(row.text("name").isNotBlank() && (zone == "UTC" || zone in ZoneId.getAvailableZoneIds()))
-                    require(row.number("endDate") - row.number("startDate") <= 3660)
+                    require(row.number("endDate") - row.number("startDate") <= ScheduleRules.MAX_SEMESTER_SPAN_DAYS)
                 }
             }
             db.insertStrict(table, row)

@@ -34,7 +34,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class AttendancePlanUiTest : PersistenceFixture() {
+class AttendancePlanUiTest : PersistenceFixture(composeTest = true) {
     @get:Rule val compose = createComposeRule()
 
     @Test fun homeShowsAndUpdatesConfirmedAttendanceWhenForecastFails() {

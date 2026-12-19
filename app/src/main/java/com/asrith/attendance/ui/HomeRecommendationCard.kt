@@ -96,15 +96,14 @@ internal fun homeRecommendation(state: ForecastState): HomeRecommendation {
 @Composable
 internal fun HomeRecommendationCard(
     state: ForecastState,
+    recommendation: HomeRecommendation,
     onPlan: () -> Unit,
     onTimetable: () -> Unit,
-    onReviewAttendance: () -> Unit,
     onReviewClassTimes: (LocalDate) -> Unit,
     onConfirm: suspend (AttendanceForecast, LocalDate) -> Unit,
 ) {
-    val recommendation = remember(state) { homeRecommendation(state) }
     var coverageReview by remember(state.forecast.semester.id) { mutableStateOf<ForecastState?>(null) }
-    SectionCard {
+    SectionCard(color = MaterialTheme.colorScheme.surfaceContainer) {
         Text(recommendation.headline, style = MaterialTheme.typography.titleMedium)
         recommendation.detail?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -114,7 +113,7 @@ internal fun HomeRecommendationCard(
                 Button(onClick = {
                     when (review) {
                         HomeReview.TIMETABLE -> coverageReview = state
-                        HomeReview.ATTENDANCE -> onReviewAttendance()
+                        HomeReview.ATTENDANCE -> state.forecast.firstUnresolvedDate?.let(onReviewClassTimes)
                         HomeReview.CLASS_TIMES -> onReviewClassTimes(state.forecast.invalidIntervals.first().key.date)
                     }
                 }) { Text(review.label) }

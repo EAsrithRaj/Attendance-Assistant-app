@@ -140,6 +140,40 @@ class WorkspaceBackupTest : PersistenceFixture() {
         }
     }
 
+    @Test fun invalidExportPasswordDoesNotOpenATruncatingDestination() = runBlocking<Unit> {
+        var opened = false
+        dbRejects<BackupException> {
+            service.export({ opened = true; ByteArrayOutputStream() }, CharArray(7))
+        }
+        assertFalse(opened)
+    }
+
+    @Test fun oldOversizedSemesterCannotProduceAnUnrestorableBackup() = runBlocking<Unit> {
+        seedSchedule()
+        // Older builds allowed terms that exceed the backup format's date limit.
+        db.openHelper.writableDatabase.execSQL("UPDATE semesters SET endDate = startDate + 3661")
+        var opened = false
+        dbRejects<BackupException> {
+            service.export({ opened = true; ByteArrayOutputStream() }, password)
+        }
+        assertFalse(opened)
+        assertEquals(date.plusDays(3661), calendars.semester(semester.id)?.endDate)
+    }
+
+    @Test fun exportEnforcesTheRestoreRowLimitAcrossTables() = runBlocking<Unit> {
+        calendars.saveSemester(semester)
+        db.openHelper.writableDatabase.execSQL("""
+            WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM ids WHERE n < 100000)
+            INSERT INTO subjects (id, name, isActive)
+            SELECT printf('00000000-0000-0000-0000-%012d', n), 'Subject', 1 FROM ids
+        """.trimIndent())
+        var opened = false
+        dbRejects<BackupException> {
+            service.export({ opened = true; ByteArrayOutputStream() }, password)
+        }
+        assertFalse(opened)
+    }
+
     @Test fun rejectsCorruptionWrongPasswordAndUnsupportedFormatOrSchema() = runBlocking<Unit> {
         seedSchedule()
         val saved = export()
@@ -211,6 +245,6 @@ class WorkspaceBackupTest : PersistenceFixture() {
     private suspend fun export() = ByteArrayOutputStream().also { output -> service.export({ output }, password) }.toByteArray()
     private fun decode(bytes: ByteArray) = BackupFormat.read(bytes.inputStream(), password)
     private suspend fun prepare(document: JSONObject) = service.prepare({
-        ByteArrayOutputStream().also { BackupFormat.write(it, password, document) }.toByteArray().inputStream()
+        ByteArrayOutputStream().also { BackupFormat.write({ it }, password, document) }.toByteArray().inputStream()
     }, password)
 }

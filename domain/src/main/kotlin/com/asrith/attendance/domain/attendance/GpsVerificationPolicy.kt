@@ -4,6 +4,7 @@ import com.asrith.attendance.domain.model.AttendanceRecord
 import com.asrith.attendance.domain.model.AttendanceStatus
 import com.asrith.attendance.domain.model.ClassSession
 import com.asrith.attendance.domain.model.VerificationMethod
+import com.asrith.attendance.domain.scheduling.SessionInterval
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.roundToInt
@@ -44,9 +45,9 @@ data class GpsWindow(val start: Instant, val end: Instant) {
 
     companion object {
         fun forSession(session: ClassSession, zone: ZoneId): GpsWindow {
-            val start = session.date.atTime(session.startTime).atZone(zone).withLaterOffsetAtOverlap().toInstant()
-            val end = session.date.atTime(session.endTime).atZone(zone).withLaterOffsetAtOverlap().toInstant()
-            return GpsWindow(maxOf(start, end.minusSeconds(600)), end)
+            val interval = SessionInterval.resolve(session.date, session.startTime, session.endTime, zone)
+                ?: return GpsWindow(Instant.EPOCH, Instant.EPOCH)
+            return GpsWindow(maxOf(interval.start, interval.end.minusSeconds(600)), interval.end)
         }
     }
 }

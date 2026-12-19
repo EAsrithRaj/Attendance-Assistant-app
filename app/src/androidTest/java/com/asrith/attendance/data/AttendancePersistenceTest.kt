@@ -125,6 +125,20 @@ class AttendancePersistenceTest : PersistenceFixture() {
         assertEquals(1, sessions.observeAttendance(semester.id, date, date).first().size)
     }
 
+    @Test fun aSupersededSessionCannotForkIntoAnotherReplacement() = runBlocking<Unit> {
+        seedSchedule()
+        val original = recurringSession()
+        sessions.createSession(UUID.randomUUID(), original)
+        val first = original.copy(id = UUID.randomUUID(), periodId = null, date = date.plusDays(1))
+        sessions.rescheduleSession(UUID.randomUUID(), original.id, null, first)
+        val fork = first.copy(id = UUID.randomUUID(), date = date.plusDays(2))
+        dbRejects<PersistenceConflict> {
+            sessions.rescheduleSession(UUID.randomUUID(), original.id, 1, fork)
+        }
+        assertNull(sessions.session(fork.id))
+        assertEquals(first, sessions.session(first.id))
+    }
+
     @Test fun invalidReplacementRollsBackCancellationAndAValidRetryPreservesHistory() = runBlocking<Unit> {
         seedSchedule()
         val original = recurringSession()

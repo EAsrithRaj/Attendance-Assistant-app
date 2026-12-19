@@ -73,7 +73,10 @@ internal fun BackupScreen(backup: WorkspaceBackup) {
                     secret.fill('\u0000')
                 }
             }
-        } else secret.fill('\u0000')
+        } else {
+            secret.fill('\u0000')
+            feedback = if (uri == null) "Backup cancelled." else "Choose a new destination and enter your password again."
+        }
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -83,10 +86,10 @@ internal fun BackupScreen(backup: WorkspaceBackup) {
         }
     }
     Screen {
-        SectionHeading("Personal workspace", "Backups include your timetable, attendance history, campus settings and daily summary preferences. Android permissions stay on this device.")
+        SectionHeading("Personal workspace", "Includes your timetable, attendance, campus settings and daily summaries. Android permissions stay on this device.")
         SectionCard {
             Text("Create encrypted backup", style = MaterialTheme.typography.titleMedium)
-            Text("Choose a location and protect the file with a password.")
+            Text("Keep the password somewhere safe. You’ll need it to restore your data.")
             Button(onClick = {
                 feedback = null
                 password = ""
@@ -96,6 +99,7 @@ internal fun BackupScreen(backup: WorkspaceBackup) {
         }
         SectionCard {
             Text("Restore from file", style = MaterialTheme.typography.titleMedium)
+            if (preview == null) Text("Review the date and records before replacing your data.", style = MaterialTheme.typography.bodyMedium)
             OutlinedButton(onClick = { open.launch(arrayOf("*/*")) }, enabled = !submission.saving && preview == null) {
                 Text("Choose backup to restore")
             }
@@ -132,6 +136,7 @@ internal fun BackupScreen(backup: WorkspaceBackup) {
             Text("Use at least 8 characters. The password is needed to restore this backup.")
             PasswordField("Backup password", password) { password = it }
             PasswordField("Confirm password", repeated) { repeated = it }
+            if (repeated.isNotEmpty() && repeated != password) ErrorText("Passwords do not match.")
         }
     }
     restoreFile?.let { uri ->

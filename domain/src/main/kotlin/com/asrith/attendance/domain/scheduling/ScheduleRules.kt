@@ -9,9 +9,15 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 object ScheduleRules {
+    // Match the encrypted backup format so every new semester can be restored.
+    const val MAX_SEMESTER_SPAN_DAYS = 3_660L
+
     fun requireSemester(semester: Semester) {
         require(semester.startDate <= semester.lastInstructionalDate && semester.lastInstructionalDate <= semester.endDate) {
             "Semester dates must be in order"
+        }
+        require(semester.endDate.toEpochDay() - semester.startDate.toEpochDay() <= MAX_SEMESTER_SPAN_DAYS) {
+            "The semester end must be within $MAX_SEMESTER_SPAN_DAYS days of the start."
         }
         require(semester.zoneId.id in ZoneId.getAvailableZoneIds() || semester.zoneId.id == "UTC") {
             "Semester requires a named time zone"

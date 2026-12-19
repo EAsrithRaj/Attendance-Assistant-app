@@ -165,6 +165,7 @@ internal class RoomSessionAttendanceRepository(
             listOf(sessionId.toString(), expectedRevision?.toString(), reason, confirmDistinct.toString()) + replacement.fields(),
         ),
     ) {
+        requireNotSuperseded(sessionId)
         val original = requireNotNull(session(sessionId)) { "Unknown class session" }
         require(replacement.id != sessionId && replacement.periodId == null &&
             replacement.semesterId == original.semesterId && replacement.subjectId == original.subjectId

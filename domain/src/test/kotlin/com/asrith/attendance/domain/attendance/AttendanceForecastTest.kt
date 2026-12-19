@@ -36,6 +36,9 @@ class AttendanceForecastTest {
         assertEquals(1, forecast.savedUnmarked)
         assertEquals(1, forecast.expectedPast)
         assertEquals(3, forecast.unresolvedPast)
+        assertEquals(monday, forecast.firstUnresolvedDate)
+        val futureOnly = data(emptyList(), listOf(ongoing, futureMarked))
+        assertNull(AttendanceForecast.resolve(futureOnly, now).firstUnresolvedDate)
         assertEquals(6, forecast.remaining.size) // Two pending today, two Wednesdays and two Mondays.
         assertEquals(4, forecast.remaining.count { it.canPlan(now) })
         assertEquals(AttendanceProjection(6, 5), forecast.conservativeFinalBest)
@@ -184,6 +187,44 @@ class AttendanceForecastTest {
         assertEquals(1, cancelled.remaining.size)
         assertFalse(cancelled.anyOverlappingPeriods)
         assertEquals(AttendanceProjection(0, 1), cancelled.allRemainingMissed)
+    }
+
+    @Test fun extensionRequiresReviewAndAddsNewClassesToASemesterPlan() {
+        val original = oneOff(wednesday, 9)
+        val snapshot = data(emptyList(), listOf(original))
+        val before = AttendanceForecast.resolve(snapshot, now)
+        val full = AttendanceScenario.forDate(before, semester.lastInstructionalDate)
+            .chooseDay(wednesday, PlannedAttendance.MISS)
+        val next = semester.lastInstructionalDate.plusDays(1)
+        val added = oneOff(next, 10)
+        val extended = AttendanceForecast.resolve(snapshot.copy(
+            semester = semester.copy(lastInstructionalDate = next),
+            sessions = listOf(original, added),
+        ), now)
+
+        assertTrue(full.isStale(extended))
+        assertNull(full.evaluate(extended, next))
+        val reviewed = full.rebase(extended)
+        assertEquals(next, reviewed.through)
+        assertEquals(full.choices, reviewed.choices)
+        val modified = reviewed.choose(extended.selectable.last().key, PlannedAttendance.ATTEND)
+        assertEquals(AttendanceProjection(1, 1), modified.evaluate(extended, next)?.projected)
+        assertFalse(AttendanceScenario.forDate(before, wednesday).isStale(extended))
+    }
+
+    @Test fun shorteningSemesterDropsRemovedDatesAndTheirChoicesOnReview() {
+        val later = oneOff(saturday, 9)
+        val before = AttendanceForecast.resolve(data(emptyList(), listOf(later)), now)
+        val draft = AttendanceScenario.forDate(before, semester.lastInstructionalDate)
+            .chooseDay(saturday, PlannedAttendance.MISS)
+        val shortened = AttendanceForecast.resolve(data(emptyList()).copy(
+            semester = semester.copy(lastInstructionalDate = wednesday),
+        ), now)
+        assertTrue(draft.isStale(shortened))
+        val reviewed = draft.rebase(shortened)
+        assertEquals(wednesday, reviewed.through)
+        assertTrue(reviewed.choices.isEmpty())
+        assertFalse(reviewed.isStale(shortened))
     }
 
     private fun data(plans: List<PeriodPlan>, saved: List<ClassSession> = emptyList(), results: List<AttendanceRecord> = emptyList(),

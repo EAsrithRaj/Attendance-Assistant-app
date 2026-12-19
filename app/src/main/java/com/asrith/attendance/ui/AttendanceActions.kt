@@ -4,6 +4,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import com.asrith.attendance.domain.model.AttendanceStatus
 import com.asrith.attendance.domain.model.AttendanceStatus.*
@@ -20,6 +23,7 @@ internal data class AttendanceChange(
     val operationId: UUID = UUID.randomUUID(),
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AttendanceActions(
     model: ManagementViewModel,
@@ -42,9 +46,9 @@ internal fun AttendanceActions(
 
     if (!replaced) {
         if (quick && canMark && current == null) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { review(PRESENT) }) { Text("Present") }
-                TextButton(onClick = { review(ABSENT) }) { Text("Absent") }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.item)) {
+                Button(onClick = { review(PRESENT) }) { Text("Present") }
+                OutlinedButton(onClick = { review(ABSENT) }) { Text("Absent") }
                 TextButton(onClick = { review(CANCELLED) }) { Text("Cancel") }
             }
         } else {
@@ -56,7 +60,7 @@ internal fun AttendanceActions(
             }
         }
         if (onEdit != null && current != CANCELLED) {
-            Row {
+            FlowRow {
                 TextButton(onClick = onEdit) { Text("Edit period") }
                 TextButton(onClick = { review(CANCELLED, remove = true) }) {
                     Text("Remove period", color = MaterialTheme.colorScheme.error)
@@ -87,8 +91,10 @@ internal fun AttendanceActions(
                 Text("Proposed: ${draft.status.attendanceLabel()}", color = MaterialTheme.colorScheme.primary)
                 if (destructive) Text("This date only. The weekly timetable and prior results stay in history.")
                 if (draft.requiresDistinct) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(distinct, { distinct = it }, enabled = !submission.saving)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(distinct, !submission.saving, Role.Checkbox) { distinct = it },
+                        horizontalArrangement = Arrangement.spacedBy(Space.group), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(distinct, null, enabled = !submission.saving)
                         Text("This is a separate period from the saved class at the same time.")
                     }
                 }

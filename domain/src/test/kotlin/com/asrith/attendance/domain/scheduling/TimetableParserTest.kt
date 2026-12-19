@@ -58,6 +58,17 @@ class TimetableParserTest {
         assertEquals(emptyList<TimetableCandidate>(), TimetableParser.parse(emptyList()))
     }
 
+    @Test fun subjectsSharingAnOcrTokenWithTheirTimeAreKeptForReview() {
+        val result = TimetableParser.parse(listOf(
+            text("Tuesday", 10, 10),
+            text("09:00–10:00:Physics", 10, 40),
+            text("Chemistry 10:00–11:00", 10, 70),
+        ))
+        assertEquals(listOf("Physics", "Chemistry"), result.map { it.subject })
+        assertEquals(listOf(9, 10), result.map { it.start?.hour })
+        assertTrue(result.all { it.day == DayOfWeek.TUESDAY })
+    }
+
     @Test fun missingTimeHeadersRetainDayAndPeriodLabelsWithoutGuessingTimes() {
         val result = TimetableParser.parse(listOf(
             text("P1", 120, 10), text("P2", 240, 10),

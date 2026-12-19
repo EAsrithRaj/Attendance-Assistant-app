@@ -1,6 +1,6 @@
 # Attendance Assistant
 
-Attendance Assistant is a local Android app for college timetables and period-level attendance. Home shows confirmed attendance and the overall 75% target. Calendar manages dated classes, Subjects manages the catalog, and Settings contains timetable import, GPS verification, notifications, and backup controls.
+Attendance Assistant is a local Android app for college timetables and period-level attendance. Home shows confirmed attendance and the overall 75% target. Calendar manages dated classes, holidays and alternate weekdays. Subjects links saved records to corrections. Planner previews future attendance and leave without recording results. Settings contains semester setup, weekly periods, timetable import, GPS verification, notifications, backups and the separate demo workspace.
 
 ## Build and test
 

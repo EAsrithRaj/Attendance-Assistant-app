@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.unit.dp
 import com.asrith.attendance.data.repository.ForecastState
 import com.asrith.attendance.domain.attendance.AttendanceForecast
@@ -29,7 +29,9 @@ internal fun AttendancePlanScreen(model: ManagementViewModel, semesterId: UUID, 
         Observe(states, "Could not load the attendance plan.") { state ->
             if (state == null) Text("This semester is unavailable.") else {
                 Observe(model.subjects, "Could not load subject names.") { subjects ->
-                    AttendancePlanContent(state, subjects.associate { it.id to it.name }, onTimetable) { forecast, date ->
+                    val plan by model.plan.collectAsStateWithLifecycle()
+                    AttendancePlanContent(state, subjects.associate { it.id to it.name }, onTimetable,
+                        plan.takeIf { it.semesterId == semesterId } ?: PlannerDraft(semesterId), model::updatePlan) { forecast, date ->
                         intelligence.confirm(forecast, date)
                     }
                 }
@@ -38,11 +40,14 @@ internal fun AttendancePlanScreen(model: ManagementViewModel, semesterId: UUID, 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AttendancePlanContent(
     state: ForecastState,
     subjectNames: Map<UUID, String>,
     onTimetable: () -> Unit,
+    plan: PlannerDraft,
+    update: (PlannerDraft) -> Unit,
     confirmCoverage: suspend (AttendanceForecast, LocalDate) -> Unit,
 ) {
     val forecast = state.forecast
@@ -50,13 +55,11 @@ internal fun AttendancePlanContent(
     val lastDay = forecast.semester.lastInstructionalDate
     val tomorrow = forecast.today.plusDays(1)
     val defaultDate = minOf(lastDay, maxOf(firstDay, tomorrow))
-    var dateInput by rememberSaveable(forecast.semester.id) { mutableStateOf<String?>(null) }
-    var draft by remember(forecast.semester.id) { mutableStateOf<AttendanceScenario?>(null) }
+    val active = plan.scenario
     var choosingDay by remember { mutableStateOf(false) }
     var clearingPlan by remember { mutableStateOf(false) }
     var coverageReview by remember(forecast.semester.id) { mutableStateOf<Pair<AttendanceForecast, LocalDate>?>(null) }
-    val date = dateInput?.let(LocalDate::parse)?.takeIf { it in firstDay..lastDay } ?: defaultDate
-    val active = draft
+    val date = plan.date?.takeIf { it in firstDay..lastDay } ?: defaultDate
     val stale = active?.isStale(forecast) == true
     val day = forecast.days.firstOrNull { it.date == date }
     val periods = day?.periods.orEmpty()
@@ -64,40 +67,48 @@ internal fun AttendancePlanContent(
     val available = periods.count { it.canPlan(forecast.asOf) }
 
     fun moveTo(next: LocalDate) {
-        dateInput = next.toString()
+        update(plan.copy(date = next))
         choosingDay = false
     }
 
-    Text(forecast.semester.name, style = MaterialTheme.typography.titleLarge)
-    ProjectionLine("Current confirmed", forecast.current)
-    Text("Present ${forecast.current.present} · Absent ${forecast.current.absent} · Unverified ${forecast.unverified}")
-    Text("Past saved without results ${forecast.savedUnmarked} · Past timetable previews ${forecast.expectedPast}")
-    Text("Expected future periods ${forecast.expectedFuture} · Available to plan ${forecast.selectable.size}")
-    Text("In progress without a result ${forecast.inProgress} · Saved results awaiting class end ${forecast.premarked}")
+    SectionCard(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Text(forecast.semester.name, style = MaterialTheme.typography.titleMedium)
+        ProjectionLine("Current confirmed", forecast.current)
+        if (forecast.current.conducted == 0L) {
+            Text("Overall target 75%", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+        }
+        Text("Present ${forecast.current.present} · Absent ${forecast.current.absent} · Unverified ${forecast.unverified}",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (forecast.unresolvedPast > 0) Text("${forecast.unresolvedPast} past periods need review.",
+            color = MaterialTheme.colorScheme.error)
+    }
     if (forecast.invalidIntervals.isNotEmpty()) {
         ErrorText("Class times need review before these periods can be counted.")
         forecast.invalidIntervals.forEach { period ->
             Text("${period.key.date.dayLabel()} · ${subjectNames[period.subjectId] ?: "Unknown subject"} · ${period.startTime}–${period.endTime}")
         }
     }
-    Text(coverageLabel(state))
-    state.invalidatedOn?.let { ErrorText("Schedule changed on ${it.dayLabel()}. Review coverage for the affected date.") }
-    Text("Hypothetical plan · Preview only")
     if (firstDay <= lastDay) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { coverageReview = forecast to date }) { Text("Confirm coverage") }
-            TextButton(onClick = onTimetable) { Text("Timetable") }
+        Column(verticalArrangement = Arrangement.spacedBy(Space.compact)) {
+            Text(coverageLabel(state))
+            state.invalidatedOn?.let { ErrorText("Schedule changed on ${it.dayLabel()}. Review coverage for the affected date.") }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { coverageReview = forecast to date }) { Text("Confirm coverage") }
+                TextButton(onClick = onTimetable) { Text("Timetable") }
+            }
         }
+        HorizontalDivider()
+        Text("Hypothetical plan · Preview only", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
         if (tomorrow !in firstDay..lastDay) Text("Tomorrow is outside this semester’s remaining instructional dates.")
         SectionHeading(if (date == tomorrow) "Tomorrow" else "Plan a day", date.dayLabel())
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             TextButton(enabled = !stale && date > firstDay, onClick = { moveTo(date.minusDays(1)) }) { Text("Previous") }
             OutlinedButton(enabled = !stale, onClick = { choosingDay = true }) { Text("Choose date") }
             TextButton(enabled = !stale && date < lastDay, onClick = { moveTo(date.plusDays(1)) }) { Text("Next") }
         }
         if (stale) {
             ErrorText("The schedule or class status changed. Review this plan before using its forecast.")
-            Button(onClick = { draft = active?.rebase(forecast) }) { Text("Review schedule changes") }
+            Button(onClick = { update(plan.copy(scenario = active?.rebase(forecast))) }) { Text("Review schedule changes") }
         }
         if (upcoming.isEmpty()) Text(if (state.confirmedThrough?.let { date <= it } == true)
             "No upcoming periods on this reviewed date." else "No upcoming periods are known for this date.")
@@ -106,15 +117,21 @@ internal fun AttendancePlanContent(
         val candidate = active ?: AttendanceScenario.forDate(forecast, lastDay)
         if (available > 0) {
             Button(enabled = !stale, onClick = {
-                dateInput = date.toString()
-                draft = candidate.chooseDay(date, PlannedAttendance.MISS)
+                update(plan.copy(date = date, scenario = candidate.chooseDay(date, PlannedAttendance.MISS)))
             }) {
                 Text("Miss all available periods")
             }
             OutlinedButton(enabled = !stale, onClick = {
-                dateInput = date.toString()
-                draft = candidate.attendUnassignedOn(date)
+                update(plan.copy(date = date, scenario = candidate.attendUnassignedOn(date)))
             }) { Text("Attend the rest") }
+        }
+        periods.forEach { period ->
+            key(period.key) {
+                PeriodPlanRow(period, subjectNames[period.subjectId] ?: "Unknown subject",
+                    candidate.choices[period.key], period.stateAt(forecast.asOf), enabled = !stale) {
+                    update(plan.copy(date = date, scenario = candidate.choose(period.key, it)))
+                }
+            }
         }
         if (!stale) {
             val throughDate = candidate.moveThrough(forecast, date)
@@ -127,20 +144,20 @@ internal fun AttendancePlanContent(
                 ScenarioCard(forecast, recommendation, wholeDay)
             }
         }
-        periods.forEach { period ->
-            key(period.key) {
-                PeriodPlanRow(period, subjectNames[period.subjectId] ?: "Unknown subject",
-                    candidate.choices[period.key], period.stateAt(forecast.asOf), enabled = !stale) {
-                    dateInput = date.toString()
-                    draft = candidate.choose(period.key, it)
-                }
-            }
-        }
         if (active != null) TextButton(onClick = { clearingPlan = true }) { Text("Clear plan") }
     } else {
         Text("No remaining instructional days in this semester.")
     }
-    SemesterOutlook(state, draft)
+    HorizontalDivider()
+    SectionCard {
+        SemesterOutlook(state, active)
+    }
+    SectionCard {
+        Text("What the forecast includes", style = MaterialTheme.typography.titleSmall)
+        Text("Past saved without results ${forecast.savedUnmarked} · Past timetable previews ${forecast.expectedPast}")
+        Text("Expected future periods ${forecast.expectedFuture} · Available to plan ${forecast.selectable.size}")
+        Text("In progress without a result ${forecast.inProgress} · Saved results awaiting class end ${forecast.premarked}")
+    }
 
     if (clearingPlan) {
         AlertDialog(
@@ -149,7 +166,7 @@ internal fun AttendancePlanContent(
             text = { Text("This clears the hypothetical choices for all dates in this plan.") },
             confirmButton = {
                 TextButton(onClick = {
-                    draft = null
+                    update(plan.copy(scenario = null))
                     clearingPlan = false
                 }) { Text("Clear choices") }
             },
@@ -188,24 +205,22 @@ internal fun CoverageConfirmationDialog(
 @Composable
 private fun PeriodPlanRow(period: ForecastPeriod, name: String, selected: PlannedAttendance?, state: ForecastPeriodState, enabled: Boolean,
                           onChoice: (PlannedAttendance?) -> Unit) {
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(name, style = MaterialTheme.typography.titleSmall)
-            Text(listOfNotNull("${period.startTime}–${period.endTime}", period.room).joinToString(" · "))
-            if (state == ForecastPeriodState.SELECTABLE) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PlannedAttendance.entries.forEach { choice ->
-                    FilterChip(selected = selected == choice, enabled = enabled,
-                        onClick = { onChoice(choice.takeUnless { it == selected }) },
-                        label = { Text(if (choice == PlannedAttendance.ATTEND) "Attend" else "Miss") })
-                }
-            } else {
-                Text(when (state) {
-                    ForecastPeriodState.COMPLETED -> "Completed"
-                    ForecastPeriodState.PREMARKED -> "Saved ${period.recordedStatus?.attendanceLabel()?.lowercase()} · Awaiting class end"
-                    ForecastPeriodState.IN_PROGRESS -> "In progress"
-                    ForecastPeriodState.SELECTABLE -> error("Selectable periods have planning controls")
-                })
+    SectionCard {
+        Text(name, style = MaterialTheme.typography.titleSmall)
+        Text(listOfNotNull("${period.startTime}–${period.endTime}", period.room).joinToString(" · "))
+        if (state == ForecastPeriodState.SELECTABLE) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PlannedAttendance.entries.forEach { choice ->
+                FilterChip(selected = selected == choice, enabled = enabled,
+                    onClick = { onChoice(choice.takeUnless { it == selected }) },
+                    label = { Text(if (choice == PlannedAttendance.ATTEND) "Attend" else "Miss") })
             }
+        } else {
+            Text(when (state) {
+                ForecastPeriodState.COMPLETED -> "Completed"
+                ForecastPeriodState.PREMARKED -> "Saved ${period.recordedStatus?.attendanceLabel()?.lowercase()} · Awaiting class end"
+                ForecastPeriodState.IN_PROGRESS -> "In progress"
+                ForecastPeriodState.SELECTABLE -> error("Selectable periods have planning controls")
+            })
         }
     }
 }
@@ -213,23 +228,21 @@ private fun PeriodPlanRow(period: ForecastPeriod, name: String, selected: Planne
 @Composable
 private fun ScenarioCard(forecast: AttendanceForecast, recommendation: LeaveRecommendation, wholeDayPreview: Boolean) {
     val result = recommendation.result ?: return
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (wholeDayPreview) "If you miss all available periods this day" else "Selected attendance plan",
-                style = MaterialTheme.typography.titleMedium)
-            LeaveConfidenceLabel(recommendation.confidence)
-            Text("Assume attendance at every other selectable period through this date.")
-            Text("Attend ${result.attending} · Miss ${result.missed} · Unresolved unfinished ${result.undecided}")
-            if (result.savedPresent > 0 || result.savedAbsent > 0) {
-                Text("Saved results counted at class end · ${result.savedPresent} present · ${result.savedAbsent} absent")
-            }
-            ProjectionLine("Projected attendance", result.projected)
-            ProjectionLine("Conservative forecast", result.conservative)
-            Text("The conservative forecast models ${forecast.unresolvedPast} unresolved past and ${result.undecided} unassigned periods as missed.")
-            result.conservativeAdditionalMisses?.let { Text("Calculated absence budget after this date · $it") }
-            result.conservative.attendToRecover?.takeIf { it > 0 }?.let { Text("Consecutive attendances to recover after this date · $it") }
-            LeaveAssumptionNotes(forecast, result)
+    SectionCard(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Text(if (wholeDayPreview) "If you miss all available periods this day" else "Selected attendance plan",
+            style = MaterialTheme.typography.titleMedium)
+        LeaveConfidenceLabel(recommendation.confidence)
+        Text("Assume attendance at every other selectable period through this date.")
+        Text("Attend ${result.attending} · Miss ${result.missed} · Unresolved unfinished ${result.undecided}")
+        if (result.savedPresent > 0 || result.savedAbsent > 0) {
+            Text("Saved results counted at class end · ${result.savedPresent} present · ${result.savedAbsent} absent")
         }
+        ProjectionLine("Projected attendance", result.projected)
+        ProjectionLine("Conservative forecast", result.conservative)
+        Text("The conservative forecast models ${forecast.unresolvedPast} unresolved past and ${result.undecided} unassigned periods as missed.")
+        result.conservativeAdditionalMisses?.let { Text("Calculated absence budget after this date · $it") }
+        result.conservative.attendToRecover?.takeIf { it > 0 }?.let { Text("Consecutive attendances to recover after this date · $it") }
+        LeaveAssumptionNotes(forecast, result)
     }
 }
 
@@ -309,7 +322,12 @@ internal fun ProjectionLine(label: String, projection: AttendanceProjection) {
     }
     Column {
         Text(label, style = MaterialTheme.typography.titleSmall)
-        Text("${projection.formattedAttendance() ?: "—"} · ${projection.present}/${projection.conducted} attended · $target")
+        Text("${projection.formattedAttendance() ?: "—"} · ${projection.present}/${projection.conducted} attended · $target",
+            style = MaterialTheme.typography.bodyMedium, color = when (projection.meetsTarget) {
+                true -> MaterialTheme.colorScheme.primary
+                false -> MaterialTheme.colorScheme.error
+                null -> MaterialTheme.colorScheme.onSurfaceVariant
+            })
     }
 }
 
